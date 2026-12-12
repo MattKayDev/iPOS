@@ -25,6 +25,9 @@ appsettings.Local.json
 releases/
 Archive.zip
 
+# Private business & strategy docs (never pushed to GitHub)
+private/
+
 # OS / IDE
 .DS_Store
 *.textClipping
