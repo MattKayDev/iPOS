@@ -24,6 +24,8 @@ public class MenuItemRecord : BaseModel
     [Column("base_price")] public decimal BasePrice { get; set; }
     [Column("image_url")] public string? ImageUrl { get; set; }
     [Column("allergens")] public string[]? Allergens { get; set; }
+    [Column("is_zero_rated_vat")] public bool IsZeroRatedVat { get; set; }
+    [Column("allow_half_and_half")] public bool AllowHalfAndHalf { get; set; }
     [Column("is_available")] public bool IsAvailable { get; set; } = true;
     [Column("sort_order")] public int SortOrder { get; set; }
 }
@@ -81,6 +83,8 @@ public class OrderRecord : BaseModel
     [Column("refund_reason")] public string? RefundReason { get; set; }
     [Column("delivery_fee_refunded")] public bool DeliveryFeeRefunded { get; set; }
     [Column("notes")] public string? Notes { get; set; }
+    [Column("table_number")] public string? TableNumber { get; set; }
+    [Column("driver_name")] public string? DriverName { get; set; }
     [Column("printed")] public bool Printed { get; set; }
     [Column("created_at")] public DateTimeOffset CreatedAt { get; set; }
 }
@@ -95,6 +99,8 @@ public class OrderItemRecord : BaseModel
     [Column("quantity")] public int Quantity { get; set; }
     [Column("unit_price")] public decimal UnitPrice { get; set; }
     [Column("selected_modifiers")] public object? SelectedModifiers { get; set; }
+    [Column("allergens_snapshot")] public string[]? AllergensSnapshot { get; set; }
+    [Column("is_zero_rated_vat")] public bool IsZeroRatedVat { get; set; }
     [Column("line_total")] public decimal LineTotal { get; set; }
     [Column("is_refunded")] public bool IsRefunded { get; set; }
 }
@@ -124,12 +130,17 @@ public class StoreSettingsRecord : BaseModel
     [Column("default_delivery_fee")] public decimal DefaultDeliveryFee { get; set; } = 2.00m;
     [Column("free_delivery_over")] public decimal FreeDeliveryOver { get; set; } = 0.00m;
     [Column("minimum_delivery_order")] public decimal MinimumDeliveryOrder { get; set; } = 10.00m;
+    [Column("max_delivery_miles")] public double MaxDeliveryMiles { get; set; } = 5.0;
     [Column("busy_mode")] public string BusyMode { get; set; } = "normal";
     [Column("busy_extra_minutes")] public int BusyExtraMinutes { get; set; } = 15;
     [Column("opening_hours")] public object? OpeningHours { get; set; }
     [Column("loyalty_enabled")] public bool LoyaltyEnabled { get; set; } = true;
     [Column("loyalty_points_per_pound")] public int LoyaltyPointsPerPound { get; set; } = 1;
     [Column("sms_notifications_enabled")] public bool SmsNotificationsEnabled { get; set; } = true;
+    [Column("half_and_half_rule")] public string HalfAndHalfRule { get; set; } = "highest_half";
+    [Column("enable_online_service_fee")] public bool EnableOnlineServiceFee { get; set; }
+    [Column("online_service_fee_percent")] public decimal OnlineServiceFeePercent { get; set; } = 3.50m;
+    [Column("online_service_fee_min")] public decimal OnlineServiceFeeMin { get; set; } = 0.50m;
 }
 
 [Table("promo_codes")]

@@ -19,16 +19,16 @@
             <MudText Typo="Typo.h5" Class="mb-6" Style="opacity: 0.92;">
                 @(!string.IsNullOrWhiteSpace(_tableNumber) ? $"Table #{_tableNumber} — Order & Pay Here" : "Skip the Queue — Tap to Order")
             </MudText>
-            <MudStack Row="true" Justify="Justify.Center" Spacing="3" Class="mt-4">
+            <MudStack Row="true" Wrap="Wrap.Wrap" Justify="Justify.Center" Spacing="3" Class="mt-4">
                 <MudButton Variant="Variant.Filled" Color="Color.Dark" Size="Size.Large"
                            StartIcon="@Icons.Material.Filled.ShoppingBag"
-                           Style="min-height: 68px; min-width: 210px; font-size: 1.2rem; font-weight: 700;"
+                           Style="min-height: 68px; min-width: 180px; font-size: 1.15rem; font-weight: 700;"
                            OnClick="@(() => StartWithMode(isEatIn: false))">
                     Takeaway
                 </MudButton>
                 <MudButton Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Large"
                            StartIcon="@Icons.Material.Filled.Restaurant"
-                           Style="min-height: 68px; min-width: 210px; font-size: 1.2rem; font-weight: 700; border-color: #fff; color: #fff;"
+                           Style="min-height: 68px; min-width: 180px; font-size: 1.15rem; font-weight: 700; border-color: #fff; color: #fff;"
                            OnClick="@(() => StartWithMode(isEatIn: true))">
                     Eat In
                 </MudButton>

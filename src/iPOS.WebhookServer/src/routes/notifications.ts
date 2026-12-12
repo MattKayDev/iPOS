@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { config } from '../config';
+import { requireSupabaseRole } from '../middleware/auth';
 
 const router = Router();
+const requireStaff = requireSupabaseRole(['cashier', 'kitchen', 'admin', 'super_admin']);
 
 const notificationSchema = z.object({
   orderId: z.string().optional(),
@@ -44,7 +46,7 @@ function buildStatusMessage(
   }
 }
 
-router.post('/order-status', async (req: Request, res: Response) => {
+router.post('/order-status', requireStaff, async (req: Request, res: Response) => {
   const parsed = notificationSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ sent: false, error: parsed.error.issues[0]?.message ?? 'Invalid payload.' });

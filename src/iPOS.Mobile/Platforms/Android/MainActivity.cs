@@ -39,7 +39,12 @@ public class MainActivity : MauiAppCompatActivity
         if (Window is null) return;
         if (OperatingSystem.IsAndroidVersionAtLeast(30))
         {
-            Window.SetDecorFitsSystemWindows(false);
+            if (!OperatingSystem.IsAndroidVersionAtLeast(35))
+            {
+#pragma warning disable CA1422
+                Window.SetDecorFitsSystemWindows(false);
+#pragma warning restore CA1422
+            }
             var controller = Window.InsetsController;
             if (controller is not null)
             {

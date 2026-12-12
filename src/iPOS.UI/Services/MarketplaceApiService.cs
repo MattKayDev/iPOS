@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using iPOS.Shared.Models;
 
@@ -17,11 +18,13 @@ public sealed class MarketplaceApiService
 {
     private readonly HttpClient _http;
     private readonly AppSettings _settings;
+    private readonly SupabaseService _supabase;
 
-    public MarketplaceApiService(HttpClient http, AppSettings settings)
+    public MarketplaceApiService(HttpClient http, AppSettings settings, SupabaseService supabase)
     {
         _http = http;
         _settings = settings;
+        _supabase = supabase;
     }
 
     private string ApiPrefix =>
@@ -62,12 +65,20 @@ public sealed class MarketplaceApiService
     {
         try
         {
-            var resp = await _http.PostAsJsonAsync($"{ApiPrefix}/api/connect/onboard", new
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiPrefix}/api/connect/onboard")
             {
-                restaurantId,
-                restaurantName,
-                returnUrl
-            });
+                Content = JsonContent.Create(new
+                {
+                    restaurantId,
+                    restaurantName,
+                    returnUrl
+                })
+            };
+            var jwt = _supabase.RawClient?.Auth.CurrentSession?.AccessToken;
+            if (!string.IsNullOrWhiteSpace(jwt))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+
+            var resp = await _http.SendAsync(req);
             if (resp.IsSuccessStatusCode)
             {
                 var res = await resp.Content.ReadFromJsonAsync<StripeConnectOnboardResponse>();

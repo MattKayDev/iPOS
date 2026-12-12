@@ -9,8 +9,10 @@ import deliveryRoutes from './routes/delivery';
 import stripeRoutes, { stripeWebhookHandler } from './routes/stripe';
 import notificationRoutes from './routes/notifications';
 import marketplaceRoutes from './routes/marketplace';
+import { createRateLimiter } from './middleware/rateLimit';
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Security headers (CSP relaxed to allow Blazor WASM & Stripe Elements)
 app.use(
@@ -86,11 +88,12 @@ appRouter.get('/api/config', (_req, res) => {
   });
 });
 
-// Business API routes
-appRouter.use('/api/delivery', deliveryRoutes);
-appRouter.use('/api/notifications', notificationRoutes);
-appRouter.use('/api/marketplace', marketplaceRoutes);
-appRouter.use('/api', stripeRoutes);
+// Business API routes (protected by sliding-window rate limiter; webhooks & static assets exempt)
+const apiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 120 });
+appRouter.use('/api/delivery', apiRateLimiter, deliveryRoutes);
+appRouter.use('/api/notifications', apiRateLimiter, notificationRoutes);
+appRouter.use('/api/marketplace', apiRateLimiter, marketplaceRoutes);
+appRouter.use('/api', apiRateLimiter, stripeRoutes);
 
 // Static Blazor WASM bundle serving (populated by publish into ./public)
 const publicDir = path.resolve(__dirname, '..', 'public');

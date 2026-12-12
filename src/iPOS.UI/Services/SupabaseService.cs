@@ -471,12 +471,17 @@ public sealed class SupabaseService
             DefaultDeliveryFee = updated.DefaultDeliveryFee,
             FreeDeliveryOver = updated.FreeDeliveryOver,
             MinimumDeliveryOrder = updated.MinimumDeliveryOrder,
+            MaxDeliveryMiles = updated.MaxDeliveryMiles,
             BusyMode = updated.BusyMode.ToString().ToLowerInvariant(),
             BusyExtraMinutes = updated.BusyExtraMinutes,
             OpeningHours = updated.OpeningHours,
             LoyaltyEnabled = updated.LoyaltyEnabled,
             LoyaltyPointsPerPound = updated.LoyaltyPointsPerPound,
-            SmsNotificationsEnabled = updated.SmsNotificationsEnabled
+            SmsNotificationsEnabled = updated.SmsNotificationsEnabled,
+            HalfAndHalfRule = updated.HalfAndHalfRule == HalfAndHalfPricingRule.AveragePrice ? "average_price" : "highest_half",
+            EnableOnlineServiceFee = updated.EnableOnlineServiceFee,
+            OnlineServiceFeePercent = updated.OnlineServiceFeePercent,
+            OnlineServiceFeeMin = updated.OnlineServiceFeeMin
         };
 
         await _client.From<StoreSettingsRecord>().Upsert(record);
@@ -515,11 +520,18 @@ public sealed class SupabaseService
                     DefaultDeliveryFee = rec.DefaultDeliveryFee,
                     FreeDeliveryOver = rec.FreeDeliveryOver,
                     MinimumDeliveryOrder = rec.MinimumDeliveryOrder,
+                    MaxDeliveryMiles = rec.MaxDeliveryMiles > 0 ? rec.MaxDeliveryMiles : 5.0,
                     BusyMode = Enum.TryParse<StoreBusyMode>(rec.BusyMode, true, out var bm) ? bm : StoreBusyMode.Normal,
                     BusyExtraMinutes = rec.BusyExtraMinutes,
                     LoyaltyEnabled = rec.LoyaltyEnabled,
                     LoyaltyPointsPerPound = rec.LoyaltyPointsPerPound,
-                    SmsNotificationsEnabled = rec.SmsNotificationsEnabled
+                    SmsNotificationsEnabled = rec.SmsNotificationsEnabled,
+                    HalfAndHalfRule = string.Equals(rec.HalfAndHalfRule, "average_price", StringComparison.OrdinalIgnoreCase)
+                        ? HalfAndHalfPricingRule.AveragePrice
+                        : HalfAndHalfPricingRule.HighestHalf,
+                    EnableOnlineServiceFee = rec.EnableOnlineServiceFee,
+                    OnlineServiceFeePercent = rec.OnlineServiceFeePercent,
+                    OnlineServiceFeeMin = rec.OnlineServiceFeeMin
                 }, _settings.Store);
             }
         }
@@ -547,6 +559,10 @@ public sealed class SupabaseService
         dst.LoyaltyPointsPerPound = src.LoyaltyPointsPerPound;
         dst.SmsNotificationsEnabled = src.SmsNotificationsEnabled;
         dst.NotificationChannel = src.NotificationChannel;
+        dst.HalfAndHalfRule = src.HalfAndHalfRule;
+        dst.EnableOnlineServiceFee = src.EnableOnlineServiceFee;
+        dst.OnlineServiceFeePercent = src.OnlineServiceFeePercent;
+        dst.OnlineServiceFeeMin = src.OnlineServiceFeeMin;
     }
 
     public async Task<(List<Category> Categories, List<MenuItem> Items)> GetMenuCatalogueAsync(bool includeInactive = false)
@@ -632,6 +648,8 @@ public sealed class SupabaseService
                 BasePrice = i.BasePrice,
                 ImageUrl = i.ImageUrl,
                 Allergens = i.Allergens?.ToList() ?? new List<string>(),
+                IsZeroRatedVat = i.IsZeroRatedVat,
+                AllowHalfAndHalf = i.AllowHalfAndHalf,
                 IsAvailable = i.IsAvailable,
                 SortOrder = i.SortOrder,
                 ModifierGroups = linksByItem.GetValueOrDefault(i.Id, new List<ModifierGroup>())
@@ -719,6 +737,8 @@ public sealed class SupabaseService
             BasePrice = item.BasePrice,
             ImageUrl = item.ImageUrl,
             Allergens = item.Allergens.ToArray(),
+            IsZeroRatedVat = item.IsZeroRatedVat,
+            AllowHalfAndHalf = item.AllowHalfAndHalf,
             IsAvailable = item.IsAvailable,
             SortOrder = item.SortOrder
         };
@@ -818,6 +838,8 @@ public sealed class SupabaseService
             PromoCode = order.PromoCode,
             Total = order.Total,
             Notes = order.Notes,
+            TableNumber = order.TableNumber,
+            DriverName = order.DriverName,
             Printed = order.Printed
         };
 
@@ -838,6 +860,8 @@ public sealed class SupabaseService
                 Quantity = i.Quantity,
                 UnitPrice = i.UnitPrice,
                 SelectedModifiers = i.SelectedModifiers,
+                AllergensSnapshot = i.AllergensSnapshot.ToArray(),
+                IsZeroRatedVat = i.IsZeroRatedVat,
                 LineTotal = i.LineTotal
             }).ToList();
 
@@ -884,7 +908,7 @@ public sealed class SupabaseService
             .Set(o => o.PaymentStatus, PaymentStatus.Refunded.ToDbValue())
             .Set(o => o.RefundedAmount, fullRefund)
             .Set(o => o.DeliveryFeeRefunded, (existing?.DeliveryFee ?? 0m) > 0m)
-            .Set(o => o.RefundReason, string.IsNullOrWhiteSpace(reason) ? "Full refund / cancelled" : reason.Trim())
+            .Set(o => o.RefundReason!, string.IsNullOrWhiteSpace(reason) ? "Full refund / cancelled" : reason.Trim())
             .Update();
 
         await _client.From<OrderItemRecord>()
@@ -987,7 +1011,7 @@ public sealed class SupabaseService
             .Where(o => o.Id == orderId)
             .Set(o => o.RefundedAmount, newRefunded)
             .Set(o => o.DeliveryFeeRefunded, markDeliveryRefunded)
-            .Set(o => o.RefundReason, combinedReason)
+            .Set(o => o.RefundReason!, combinedReason ?? string.Empty)
             .Set(o => o.PaymentStatus, newPayStatus.ToDbValue())
             .Update();
 
@@ -1189,11 +1213,12 @@ public sealed class SupabaseService
         }
 
         await EnsureDemoLoyaltyLoadedAsync();
-        var acct = _demoLoyalty!.FirstOrDefault(a => string.Equals(a.Phone, clean, StringComparison.OrdinalIgnoreCase));
+        var loyaltyList = _demoLoyalty ??= new List<LoyaltyAccount>();
+        var acct = loyaltyList.FirstOrDefault(a => string.Equals(a.Phone, clean, StringComparison.OrdinalIgnoreCase));
         if (acct is null)
         {
             acct = new LoyaltyAccount { Phone = clean, CustomerName = order.CustomerName ?? "Customer" };
-            _demoLoyalty.Add(acct);
+            loyaltyList.Add(acct);
         }
         acct.Points += earned;
         acct.LifetimePoints += earned;
@@ -1548,6 +1573,8 @@ public sealed class SupabaseService
             RefundReason = r.RefundReason,
             DeliveryFeeRefunded = r.DeliveryFeeRefunded,
             Notes = r.Notes,
+            TableNumber = r.TableNumber,
+            DriverName = r.DriverName,
             Printed = r.Printed,
             CreatedAt = r.CreatedAt,
             Items = itemRecords.Select(i => new OrderItem
@@ -1560,6 +1587,8 @@ public sealed class SupabaseService
                 UnitPrice = i.UnitPrice,
                 LineTotal = i.LineTotal,
                 IsRefunded = i.IsRefunded,
+                AllergensSnapshot = i.AllergensSnapshot?.ToList() ?? new List<string>(),
+                IsZeroRatedVat = i.IsZeroRatedVat,
                 SelectedModifiers = ParseModifiers(i.SelectedModifiers)
             }).ToList()
         };

@@ -5,8 +5,16 @@ import { z } from 'zod';
 import { config } from '../config';
 import { getSupabaseAdmin } from '../lib/supabase';
 import { calculateDeliveryQuote } from './delivery';
+import { requireSupabaseRole } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
 
 const router = Router();
+const requireAdmin = requireSupabaseRole(['admin', 'super_admin']);
+const checkoutRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 30,
+  message: 'Too many checkout attempts. Please wait a moment and try again.',
+});
 
 const stripeClient = config.stripe.isConfigured
   ? new Stripe(config.stripe.secretKey)
@@ -46,7 +54,7 @@ function roundCurrency(value: number): number {
  * POST /api/checkout/create-intent
  * Server-side price validation against Supabase + Order creation + Stripe PaymentIntent
  */
-router.post('/checkout/create-intent', async (req: Request, res: Response) => {
+router.post('/checkout/create-intent', checkoutRateLimiter, async (req: Request, res: Response) => {
   const parsed = createIntentSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -389,7 +397,7 @@ const connectOnboardSchema = z.object({
   refreshUrl: z.string().url().optional(),
 });
 
-router.post('/connect/onboard', async (req: Request, res: Response) => {
+router.post('/connect/onboard', requireAdmin, async (req: Request, res: Response) => {
   const parsed = connectOnboardSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ ok: false, message: parsed.error.issues[0]?.message ?? 'Invalid Connect request.' });
@@ -453,7 +461,7 @@ router.post('/connect/onboard', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/connect/status/:accountId', async (req: Request, res: Response) => {
+router.get('/connect/status/:accountId', requireAdmin, async (req: Request, res: Response) => {
   const accountId = String(req.params.accountId ?? '');
   if (!stripeClient || accountId.startsWith('acct_demo_')) {
     res.json({ accountId, chargesEnabled: true, payoutsEnabled: true, isDemo: true });

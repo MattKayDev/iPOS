@@ -8,13 +8,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ESCPOS_NET" Version="3.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.5" />
     <PackageReference Include="Supabase" Version="1.1.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\iPOS.Shared\iPOS.Shared.csproj" />
+    <ProjectReference Include="..\iPOS.Printing\iPOS.Printing.csproj" />
   </ItemGroup>
 
 </Project>

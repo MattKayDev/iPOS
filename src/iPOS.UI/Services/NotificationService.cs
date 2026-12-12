@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using iPOS.Shared.Enums;
 using iPOS.Shared.Models;
@@ -47,17 +48,25 @@ public sealed class NotificationService
 
         try
         {
-            var resp = await _http.PostAsJsonAsync($"{ApiPrefix}/api/notifications/order-status", new
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiPrefix}/api/notifications/order-status")
             {
-                orderId = order.Id.ToString(),
-                orderNumber = order.OrderNumber,
-                customerPhone = order.CustomerPhone,
-                customerName = order.CustomerName,
-                status = order.Status.ToDbValue(),
-                fulfillmentType = order.FulfillmentType.ToDbValue(),
-                storeName = _settings.Store.StoreName,
-                channel
-            });
+                Content = JsonContent.Create(new
+                {
+                    orderId = order.Id.ToString(),
+                    orderNumber = order.OrderNumber,
+                    customerPhone = order.CustomerPhone,
+                    customerName = order.CustomerName,
+                    status = order.Status.ToDbValue(),
+                    fulfillmentType = order.FulfillmentType.ToDbValue(),
+                    storeName = _settings.Store.StoreName,
+                    channel
+                })
+            };
+            var jwt = _supabase.RawClient?.Auth.CurrentSession?.AccessToken;
+            if (!string.IsNullOrWhiteSpace(jwt))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+
+            var resp = await _http.SendAsync(req);
 
             if (resp.IsSuccessStatusCode)
             {

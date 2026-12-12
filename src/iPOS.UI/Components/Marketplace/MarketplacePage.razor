@@ -23,9 +23,9 @@
 
             <MudGrid Spacing="2" Class="align-center">
                 <MudItem xs="12" sm="5" md="4">
-                    <MudTextField @bind-Value="_postcodeInput" Label="Your UK Postcode (e.g. SW1A 1AA)"
+                    <MudTextField @bind-Value="_postcodeInput" Label="Your UK Postcode (e.g. WA1 1XG)"
                                   Variant="Variant.Filled" Margin="Margin.Dense"
-                                  Style="background: rgba(255,255,255,0.95); border-radius: 8px;"
+                                  Style="background: var(--mud-palette-surface); border-radius: 8px;"
                                   Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.LocationOn" />
                 </MudItem>
                 <MudItem xs="6" sm="3" md="2">
@@ -38,7 +38,7 @@
                     <MudTextField @bind-Value="_textSearch" Immediate="true" Clearable="true"
                                   Label="Search restaurant or cuisine..."
                                   Variant="Variant.Filled" Margin="Margin.Dense"
-                                  Style="background: rgba(255,255,255,0.95); border-radius: 8px;"
+                                  Style="background: var(--mud-palette-surface); border-radius: 8px;"
                                   Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
                 </MudItem>
             </MudGrid>
