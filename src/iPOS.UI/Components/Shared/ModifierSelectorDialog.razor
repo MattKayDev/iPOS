@@ -1,0 +1,370 @@
+@inject AppSettings Settings
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Spacing="0">
+            <MudText Typo="Typo.h6">@Item.Name</MudText>
+            @if (!string.IsNullOrWhiteSpace(Item.Description))
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@Item.Description</MudText>
+            }
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <!-- Pinned Top Validation Banner (always visible without scrolling) -->
+        @if (_attemptedSubmit && MissingRequiredGroups.Count > 0)
+        {
+            var missingTotal = TotalMissingRequiredSelections;
+            <MudAlert Severity="Severity.Error" Variant="Variant.Filled" Dense="true" Class="mb-3"
+                      Icon="@Icons.Material.Filled.ErrorOutline">
+                <MudText Typo="Typo.subtitle2" Class="font-weight-bold">
+                    Almost there! Please select @missingTotal more required @(missingTotal == 1 ? "option" : "options"):
+                </MudText>
+                <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1" Class="mt-1">
+                    @foreach (var grp in MissingRequiredGroups)
+                    {
+                        var needed = grp.MinSelections - GetSelectionCount(grp.Id);
+                        <MudChip T="string" Size="Size.Small" Color="Color.Surface" Variant="Variant.Filled">
+                            @grp.Name (pick @needed more)
+                        </MudChip>
+                    }
+                </MudStack>
+            </MudAlert>
+        }
+        else if (!string.IsNullOrWhiteSpace(_maxSelectionWarning))
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Filled" Dense="true" Class="mb-3">
+                @_maxSelectionWarning
+            </MudAlert>
+        }
+
+        <!-- UK 14-Allergen Banner (Natasha's Law visibility before adding to order) -->
+        @if (EffectiveAllergens.Count > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-3"
+                      Icon="@Icons.Material.Filled.WarningAmber">
+                <MudText Typo="Typo.caption" Class="font-weight-bold">
+                    Contains Allergens: @UkAllergens.FormatWarning(EffectiveAllergens)
+                </MudText>
+            </MudAlert>
+        }
+
+        <!-- Optional Half-and-Half Pizza Builder -->
+        @if (Item.AllowHalfAndHalf && _halfOptions.Count > 1)
+        {
+            <MudPaper Outlined="true" Class="pa-3 mb-3" Style="border-radius:8px; border-left: 4px solid #FF6D00;">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                    <MudStack Spacing="0">
+                        <MudText Typo="Typo.subtitle2" Class="font-weight-bold">Half &amp; Half Pizza</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            Split left &amp; right toppings (@(Settings.Store.HalfAndHalfRule == HalfAndHalfPricingRule.AveragePrice ? "average price" : "priced by highest half"))
+                        </MudText>
+                    </MudStack>
+                    <MudSwitch @bind-Value="_isHalfAndHalf" Color="Color.Primary" />
+                </MudStack>
+                @if (_isHalfAndHalf)
+                {
+                    <MudGrid Spacing="2" Class="mt-2">
+                        <MudItem xs="6">
+                            <MudSelect T="Guid" Label="Left Half" Value="_leftHalfId" ValueChanged="OnLeftHalfChanged"
+                                       Variant="Variant.Outlined" Margin="Margin.Dense">
+                                @foreach (var p in _halfOptions)
+                                {
+                                    <MudSelectItem Value="@p.Id">@p.Name (@Settings.Store.CurrencySymbol@p.BasePrice.ToString("0.00"))</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="6">
+                            <MudSelect T="Guid" Label="Right Half" Value="_rightHalfId" ValueChanged="OnRightHalfChanged"
+                                       Variant="Variant.Outlined" Margin="Margin.Dense">
+                                @foreach (var p in _halfOptions)
+                                {
+                                    <MudSelectItem Value="@p.Id">@p.Name (@Settings.Store.CurrencySymbol@p.BasePrice.ToString("0.00"))</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                    </MudGrid>
+                }
+            </MudPaper>
+        }
+
+        <MudStack Spacing="3" Style="max-height: 55vh; overflow-y: auto; padding-right: 2px;">
+            @foreach (var group in Item.ModifierGroups)
+            {
+                var isMissing = _attemptedSubmit && IsGroupMissing(group);
+                var selectedCount = GetSelectionCount(group.Id);
+                var isSatisfied = group.IsRequired && selectedCount >= group.MinSelections;
+                var cardStyle = isMissing
+                    ? "border: 2px solid #EF5350; background-color: rgba(239, 83, 80, 0.09); border-radius: 8px; transition: all 0.2s ease;"
+                    : "border-radius: 8px; transition: all 0.2s ease;";
+
+                <MudPaper Outlined="true" Class="pa-3" Style="@cardStyle">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                            @if (isMissing)
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.WarningAmber" Color="Color.Error" Size="Size.Small" />
+                            }
+                            else if (isSatisfied)
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" Size="Size.Small" />
+                            }
+                            <MudText Typo="Typo.subtitle1" Class="font-weight-bold"
+                                     Color="@(isMissing ? Color.Error : Color.Inherit)">
+                                @group.Name
+                            </MudText>
+                        </MudStack>
+
+                        @if (isMissing)
+                        {
+                            var needed = group.MinSelections - selectedCount;
+                            <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Filled">
+                                Required — pick @needed more
+                            </MudChip>
+                        }
+                        else if (isSatisfied)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined">
+                                Selected (@selectedCount)
+                            </MudChip>
+                        }
+                        else
+                        {
+                            <MudChip T="string" Size="Size.Small"
+                                     Color="@(group.IsRequired ? Color.Primary : Color.Default)">
+                                @(group.IsRequired ? $"Required (pick {group.MinSelections})" : $"Optional (up to {group.MaxSelections})")
+                            </MudChip>
+                        }
+                    </MudStack>
+
+                    @if (!group.IsMultiSelect)
+                    {
+                        var currentId = GetSingleSelection(group.Id);
+                        <MudRadioGroup T="Guid" Value="currentId" ValueChanged="@(optId => SetSingleSelection(group, optId))">
+                            @foreach (var opt in group.Options)
+                            {
+                                <MudRadio Value="@opt.Id" Color="Color.Primary" Dense="true">
+                                    @opt.Name @(opt.PriceDelta > 0 ? $"(+{Settings.Store.CurrencySymbol}{opt.PriceDelta:0.00})" : "")
+                                </MudRadio>
+                            }
+                        </MudRadioGroup>
+                    }
+                    else
+                    {
+                        @foreach (var opt in group.Options)
+                        {
+                            var isChecked = IsSelected(group.Id, opt.Id);
+                            <MudCheckBox T="bool" Value="isChecked" Color="Color.Primary" Dense="true"
+                                         ValueChanged="@(v => ToggleMultiSelection(group, opt, v))"
+                                         Label="@($"{opt.Name}{(opt.PriceDelta > 0 ? $" (+{Settings.Store.CurrencySymbol}{opt.PriceDelta:0.00})" : "")}")" />
+                        }
+                    }
+                </MudPaper>
+            }
+
+            <MudTextField @bind-Value="_notes" Label="Special Instructions (optional)" Variant="Variant.Outlined"
+                          Placeholder="e.g. Well done, extra napkins..." />
+
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.Center" Spacing="2">
+                <MudIconButton Icon="@Icons.Material.Filled.RemoveCircleOutline"
+                               Disabled="@(_quantity <= 1)" OnClick="@(() => _quantity--)" />
+                <MudText Typo="Typo.h6">@_quantity</MudText>
+                <MudIconButton Icon="@Icons.Material.Filled.AddCircleOutline"
+                               OnClick="@(() => _quantity++)" />
+            </MudStack>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Submit">
+            Add to Order — @Settings.Store.CurrencySymbol@CurrentTotal.ToString("0.00")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public MenuItem Item { get; set; } = default!;
+    [Parameter] public List<MenuItem>? HalfAndHalfOptions { get; set; }
+
+    private readonly Dictionary<Guid, List<SelectedModifier>> _selections = new();
+    private List<MenuItem> _halfOptions = new();
+    private bool _isHalfAndHalf;
+    private Guid _leftHalfId;
+    private Guid _rightHalfId;
+    private bool _attemptedSubmit;
+    private string? _maxSelectionWarning;
+    private int _quantity = 1;
+    private string? _notes;
+
+    private decimal EffectiveBasePrice
+    {
+        get
+        {
+            if (!_isHalfAndHalf) return Item.BasePrice;
+            var left = _halfOptions.FirstOrDefault(p => p.Id == _leftHalfId) ?? Item;
+            var right = _halfOptions.FirstOrDefault(p => p.Id == _rightHalfId) ?? Item;
+            return HalfAndHalfCalculator.CalculateBasePrice(left.BasePrice, right.BasePrice, Settings.Store.HalfAndHalfRule);
+        }
+    }
+
+    private List<string> EffectiveAllergens
+    {
+        get
+        {
+            if (!_isHalfAndHalf) return Item.Allergens;
+            var left = _halfOptions.FirstOrDefault(p => p.Id == _leftHalfId) ?? Item;
+            var right = _halfOptions.FirstOrDefault(p => p.Id == _rightHalfId) ?? Item;
+            return left.Allergens.Concat(right.Allergens).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
+
+    private decimal CurrentTotal =>
+        PricingCalculator.CalculateUnitPrice(EffectiveBasePrice, AllSelected) * _quantity;
+
+    private List<SelectedModifier> AllSelected =>
+        _selections.Values.SelectMany(v => v).ToList();
+
+    private List<ModifierGroup> MissingRequiredGroups =>
+        Item.ModifierGroups.Where(IsGroupMissing).ToList();
+
+    private int TotalMissingRequiredSelections =>
+        MissingRequiredGroups.Sum(g => Math.Max(0, g.MinSelections - GetSelectionCount(g.Id)));
+
+    protected override void OnInitialized()
+    {
+        if (Item.AllowHalfAndHalf)
+        {
+            _halfOptions = HalfAndHalfOptions is { Count: > 1 }
+                ? HalfAndHalfOptions.Where(i => i.AllowHalfAndHalf && i.IsAvailable).ToList()
+                : DemoMenuCatalog.Create().Items.Where(i => i.AllowHalfAndHalf).ToList();
+            _leftHalfId = Item.Id;
+            _rightHalfId = _halfOptions.FirstOrDefault(p => p.Id != Item.Id)?.Id ?? Item.Id;
+        }
+
+        // Pre-select the first option for required single-select groups for fast UX
+        foreach (var group in Item.ModifierGroups)
+        {
+            if (group.MinSelections == 1 && group.MaxSelections == 1 && group.Options.Count > 0)
+            {
+                var first = group.Options[0];
+                _selections[group.Id] =
+                [
+                    new SelectedModifier
+                    {
+                        GroupId = group.Id,
+                        GroupName = group.Name,
+                        OptionId = first.Id,
+                        OptionName = first.Name,
+                        PriceDelta = first.PriceDelta
+                    }
+                ];
+            }
+        }
+    }
+
+    private int GetSelectionCount(Guid groupId) =>
+        _selections.TryGetValue(groupId, out var list) ? list.Count : 0;
+
+    private bool IsGroupMissing(ModifierGroup group) =>
+        group.MinSelections > 0 && GetSelectionCount(group.Id) < group.MinSelections;
+
+    private Guid GetSingleSelection(Guid groupId) =>
+        _selections.TryGetValue(groupId, out var list) && list.Count > 0 ? list[0].OptionId : Guid.Empty;
+
+    private void SetSingleSelection(ModifierGroup group, Guid optionId)
+    {
+        var opt = group.Options.FirstOrDefault(o => o.Id == optionId);
+        if (opt is null) return;
+        _selections[group.Id] =
+        [
+            new SelectedModifier
+            {
+                GroupId = group.Id,
+                GroupName = group.Name,
+                OptionId = opt.Id,
+                OptionName = opt.Name,
+                PriceDelta = opt.PriceDelta
+            }
+        ];
+        _maxSelectionWarning = null;
+    }
+
+    private bool IsSelected(Guid groupId, Guid optionId) =>
+        _selections.TryGetValue(groupId, out var list) && list.Any(m => m.OptionId == optionId);
+
+    private void ToggleMultiSelection(ModifierGroup group, ModifierOption opt, bool selected)
+    {
+        if (!_selections.TryGetValue(group.Id, out var list))
+        {
+            list = new List<SelectedModifier>();
+            _selections[group.Id] = list;
+        }
+
+        if (selected)
+        {
+            if (list.Count >= group.MaxSelections)
+            {
+                _maxSelectionWarning = $"You can pick up to {group.MaxSelections} option(s) for '{group.Name}'.";
+                return;
+            }
+            if (list.All(m => m.OptionId != opt.Id))
+            {
+                list.Add(new SelectedModifier
+                {
+                    GroupId = group.Id,
+                    GroupName = group.Name,
+                    OptionId = opt.Id,
+                    OptionName = opt.Name,
+                    PriceDelta = opt.PriceDelta
+                });
+            }
+        }
+        else
+        {
+            list.RemoveAll(m => m.OptionId == opt.Id);
+        }
+
+        _maxSelectionWarning = null;
+    }
+
+    private void OnLeftHalfChanged(Guid id) => _leftHalfId = id;
+    private void OnRightHalfChanged(Guid id) => _rightHalfId = id;
+
+    private void Submit()
+    {
+        _attemptedSubmit = true;
+        _maxSelectionWarning = null;
+
+        var validation = ModifierValidator.Validate(Item.ModifierGroups, AllSelected);
+        if (!validation.IsValid)
+        {
+            return;
+        }
+
+        var selected = AllSelected.ToList();
+        if (_isHalfAndHalf)
+        {
+            var left = _halfOptions.FirstOrDefault(p => p.Id == _leftHalfId) ?? Item;
+            var right = _halfOptions.FirstOrDefault(p => p.Id == _rightHalfId) ?? Item;
+            var delta = Math.Round(EffectiveBasePrice - Item.BasePrice, 2, MidpointRounding.AwayFromZero);
+            selected.Insert(0, new SelectedModifier
+            {
+                GroupId = Guid.Empty,
+                GroupName = "Half & Half",
+                OptionId = right.Id,
+                OptionName = $"Half & Half: {left.Name} / {right.Name}",
+                PriceDelta = delta
+            });
+        }
+
+        MudDialog.Close(DialogResult.Ok(new ModifierSelectionResult(selected, _quantity, _notes)));
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+
+    public sealed record ModifierSelectionResult(
+        List<SelectedModifier> SelectedModifiers,
+        int Quantity,
+        string? Notes);
+}

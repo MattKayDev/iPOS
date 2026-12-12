@@ -1,0 +1,167 @@
+html, body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.mud-layout {
+    min-height: 100vh;
+}
+
+.ipos-splash {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    background: #121212;
+    color: #fff;
+    gap: 1rem;
+}
+
+.ipos-splash-spinner {
+    width: 44px;
+    height: 44px;
+    border: 4px solid rgba(255, 255, 255, 0.15);
+    border-top-color: #FF6D00;
+    border-radius: 50%;
+    animation: ipos-spin 0.8s linear infinite;
+}
+
+@keyframes ipos-spin {
+    to { transform: rotate(360deg); }
+}
+
+/* Storefront Hero Banner */
+.storefront-hero {
+    background: linear-gradient(135deg, rgba(230, 81, 0, 0.92) 0%, rgba(191, 54, 12, 0.88) 55%, rgba(33, 33, 33, 0.95) 100%);
+    color: #ffffff;
+    border-radius: 16px;
+}
+
+/* Menu Card Polish */
+.menu-item-card {
+    border-radius: 14px !important;
+    transition: transform 0.16s ease, box-shadow 0.16s ease !important;
+    border-top: 4px solid #FF6D00;
+}
+
+.menu-item-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28) !important;
+}
+
+/* Sticky Floating Basket Bar */
+.sticky-basket-bar {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1200;
+    width: min(520px, calc(100vw - 32px));
+    border-radius: 999px !important;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42) !important;
+}
+
+/* POS Touch Tiles with Category Accents */
+.pos-tile-btn {
+    min-height: 94px;
+    text-transform: none !important;
+    font-weight: 600 !important;
+    border-radius: 12px !important;
+    transition: transform 0.1s ease, filter 0.12s ease !important;
+    border-left: 5px solid #FF6D00 !important;
+}
+
+.pos-tile-btn:active {
+    transform: scale(0.97);
+}
+
+.pos-cat-pizzas { border-left-color: #EF5350 !important; }
+.pos-cat-burgers { border-left-color: #FFA726 !important; }
+.pos-cat-kebabs { border-left-color: #AB47BC !important; }
+.pos-cat-garlic { border-left-color: #FFEE58 !important; }
+.pos-cat-sides { border-left-color: #26A69A !important; }
+.pos-cat-deals { border-left-color: #42A5F5 !important; }
+.pos-cat-drinks { border-left-color: #66BB6A !important; }
+
+.pos-keypad-btn {
+    min-height: 52px;
+    font-size: 1.15rem !important;
+    font-weight: 700 !important;
+    border-radius: 10px !important;
+}
+
+/* KDS Ticket Urgency & Prep Summary */
+.kds-ticket-card {
+    border-radius: 14px !important;
+    overflow: hidden;
+}
+
+.kds-ticket-urgent {
+    border-top: 6px solid #EF5350 !important;
+}
+
+.kds-ticket-warning {
+    border-top: 6px solid #FFA726 !important;
+}
+
+.kds-ticket-fresh {
+    border-top: 6px solid #66BB6A !important;
+}
+
+.kds-prep-bar {
+    border-radius: 12px !important;
+    border-left: 4px solid #66BB6A;
+}
+
+#blazor-error-ui {
+    background: #b71c1c;
+    color: white;
+    bottom: 0;
+    box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.3);
+    display: none;
+    left: 0;
+    padding: 0.75rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 2000;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    position: absolute;
+    right: 1rem;
+    top: 0.75rem;
+}
+
+/* Compact 7-inch Tablet Optimization (e.g. 1024x600 / 1280x800 Android Kiosk) */
+@media (max-width: 1080px) {
+    .pos-tile-btn {
+        min-height: 68px !important;
+        padding: 6px 8px !important;
+        font-size: 0.85rem !important;
+    }
+
+    .pos-keypad-btn {
+        min-height: 44px !important;
+        font-size: 1rem !important;
+    }
+
+    .mud-appbar {
+        min-height: 52px !important;
+    }
+}
+
+/* Prevent toast snackbars from ever blocking rapid-fire POS tile taps */
+#mud-snackbar-container,
+#mud-snackbar-container .mud-snackbar {
+    pointer-events: none !important;
+}
+
+#mud-snackbar-container button {
+    pointer-events: auto !important;
+}

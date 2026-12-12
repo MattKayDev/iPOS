@@ -1,0 +1,986 @@
+@page "/admin"
+@attribute [Authorize(Roles = "admin,super_admin")]
+@inject SupabaseService Supabase
+@inject AppSettings Settings
+@inject IPrinterSetupService PrinterSetup
+@inject ISnackbar Snackbar
+
+<PageTitle>Admin Settings &amp; Menu — @Settings.Store.StoreName</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-4">
+        <MudIcon Icon="@Icons.Material.Filled.AdminPanelSettings" Color="Color.Primary" Size="Size.Large" />
+        <MudText Typo="Typo.h4" Class="font-weight-bold">Admin Control Panel</MudText>
+        <MudChip T="string" Color="Color.Error" Size="Size.Small" Variant="Variant.Outlined">Admin Only</MudChip>
+    </MudStack>
+
+    <MudTabs Elevation="3" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-6">
+        <!-- TAB 1: STORE & DELIVERY SETTINGS -->
+        <MudTabPanel Text="Store & Delivery Settings" Icon="@Icons.Material.Filled.Settings">
+            <MudGrid Spacing="4">
+                <MudItem xs="12" md="6">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">Store Details</MudText>
+                        <MudStack Spacing="3">
+                            <MudTextField @bind-Value="_editStore.StoreName" Label="Store Name" Variant="Variant.Outlined" />
+                            <MudTextField @bind-Value="_editStore.AddressLine1" Label="Address Line 1" Variant="Variant.Outlined" />
+                            <MudGrid Spacing="2">
+                                <MudItem xs="6">
+                                    <MudTextField @bind-Value="_editStore.City" Label="City / Town" Variant="Variant.Outlined" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudTextField @bind-Value="_editStore.Postcode" Label="Shop Postcode" Variant="Variant.Outlined" />
+                                </MudItem>
+                            </MudGrid>
+                            <MudTextField @bind-Value="_editStore.Phone" Label="Shop Phone" Variant="Variant.Outlined" />
+                        </MudStack>
+                    </MudPaper>
+                </MudItem>
+
+                <MudItem xs="12" md="6">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">Delivery &amp; Tax Pricing</MudText>
+                        <MudStack Spacing="3">
+                            <MudNumericField T="decimal" @bind-Value="_editStore.DefaultDeliveryFee"
+                                             Label="Default Delivery Fee (£)" Variant="Variant.Outlined"
+                                             Min="0m" Step="0.50m" Format="F2"
+                                             HelperText="Applied to delivery orders on POS and as fallback on Storefront" />
+                            <MudNumericField T="decimal" @bind-Value="_editStore.FreeDeliveryOver"
+                                             Label="Free Delivery Over (£)" Variant="Variant.Outlined"
+                                             Min="0m" Step="1.00m" Format="F2"
+                                             HelperText="Set to 0.00 to disable free delivery threshold" />
+                            <MudNumericField T="decimal" @bind-Value="_editStore.MinimumDeliveryOrder"
+                                             Label="Minimum Delivery Order (£)" Variant="Variant.Outlined"
+                                             Min="0m" Step="1.00m" Format="F2" />
+                            <MudNumericField T="double" @bind-Value="_editStore.MaxDeliveryMiles"
+                                             Label="Max Delivery Radius (miles)" Variant="Variant.Outlined"
+                                             Min="0.5" Max="50" Step="0.5" Format="F1" />
+                            <MudGrid Spacing="2">
+                                <MudItem xs="6">
+                                    <MudNumericField T="decimal" @bind-Value="_vatPercent"
+                                                     Label="VAT Rate (%)" Variant="Variant.Outlined"
+                                                     Min="0m" Max="100m" Step="1m" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudTextField @bind-Value="_editStore.CurrencySymbol" Label="Currency Symbol" Variant="Variant.Outlined" />
+                                </MudItem>
+                            </MudGrid>
+                            <MudDivider />
+                            <MudSwitch T="bool" @bind-Value="_editStore.LoyaltyEnabled" Color="Color.Success" Label="Enable Customer Loyalty Points" />
+                            <MudSwitch T="bool" @bind-Value="_editStore.SmsNotificationsEnabled" Color="Color.Info" Label="Auto-Send SMS/WhatsApp Status Alerts from KDS" />
+                            @if (_editStore.SmsNotificationsEnabled)
+                            {
+                                <MudSelect T="string" @bind-Value="_editStore.NotificationChannel" Label="Notification Channel" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                    <MudSelectItem Value="@("sms")">SMS (Twilio)</MudSelectItem>
+                                    <MudSelectItem Value="@("whatsapp")">WhatsApp (Twilio)</MudSelectItem>
+                                </MudSelect>
+                            }
+                        </MudStack>
+                    </MudPaper>
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large"
+                               StartIcon="@Icons.Material.Filled.Save" Disabled="_savingSettings"
+                               OnClick="@(() => SaveSettingsAsync())">
+                        @(_savingSettings ? "Saving..." : "Save Store Settings")
+                    </MudButton>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <!-- TAB 2: FOOD MENU EDITOR -->
+        <MudTabPanel Text="Food Menu Editor" Icon="@Icons.Material.Filled.RestaurantMenu">
+            <MudGrid Spacing="4">
+                <!-- Left: Categories Management -->
+                <MudItem xs="12" md="4">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-3">
+                            <MudText Typo="Typo.h6" Class="font-weight-bold">Categories</MudText>
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
+                                       StartIcon="@Icons.Material.Filled.Add" OnClick="StartNewCategory">
+                                New
+                            </MudButton>
+                        </MudStack>
+
+                        @if (_editingCategory is not null)
+                        {
+                            <MudPaper Class="pa-3 mb-3" Elevation="2">
+                                <MudText Typo="Typo.subtitle2" Class="mb-2">
+                                    @(_editingCategory.Id == Guid.Empty ? "Add Category" : "Edit Category")
+                                </MudText>
+                                <MudStack Spacing="2">
+                                    <MudTextField @bind-Value="_editingCategory.Name" Label="Category Name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    <MudTextField @bind-Value="_editingCategory.Description" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    <MudNumericField T="int" @bind-Value="_editingCategory.SortOrder" Label="Sort Order" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    <MudSwitch T="bool" @bind-Value="_editingCategory.IsActive" Color="Color.Success" Label="Active" />
+                                    <MudStack Row="true" Spacing="1">
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" OnClick="SaveCategoryAsync">Save</MudButton>
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => _editingCategory = null)">Cancel</MudButton>
+                                    </MudStack>
+                                </MudStack>
+                            </MudPaper>
+                        }
+
+                        <MudList T="Guid" SelectionMode="SelectionMode.SingleSelection"
+                                 SelectedValue="_filterCategoryId" SelectedValueChanged="OnFilterCategoryChanged">
+                            <MudListItem Value="@Guid.Empty">
+                                <b>All Categories (@_items.Count items)</b>
+                            </MudListItem>
+                            @foreach (var cat in _categories)
+                            {
+                                <MudListItem Value="@cat.Id">
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                        <div>
+                                            <MudText Typo="Typo.body1" Class="@(cat.IsActive ? "" : "mud-text-disabled")">
+                                                @cat.Name @(!cat.IsActive ? "(Hidden)" : "")
+                                            </MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                @_items.Count(i => i.CategoryId == cat.Id) items
+                                            </MudText>
+                                        </div>
+                                        <MudStack Row="true" Spacing="0">
+                                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit"
+                                                           OnClick="@(() => EditCategory(cat))" />
+                                            <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.DeleteOutline"
+                                                           OnClick="@(() => DeleteCategoryAsync(cat))" />
+                                        </MudStack>
+                                    </MudStack>
+                                </MudListItem>
+                            }
+                        </MudList>
+                    </MudPaper>
+                </MudItem>
+
+                <!-- Right: Menu Items CRUD -->
+                <MudItem xs="12" md="8">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-3">
+                            <MudText Typo="Typo.h6" Class="font-weight-bold">Menu Items</MudText>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                                       StartIcon="@Icons.Material.Filled.Add" OnClick="StartNewMenuItem">
+                                Add Menu Item
+                            </MudButton>
+                        </MudStack>
+
+                        @if (_editingItem is not null)
+                        {
+                            <MudPaper Class="pa-4 mb-4" Elevation="3">
+                                <MudText Typo="Typo.subtitle1" Class="mb-3 font-weight-bold">
+                                    @(_editingItem.Id == Guid.Empty ? "New Menu Item" : $"Edit: {_editingItem.Name}")
+                                </MudText>
+                                <MudGrid Spacing="2">
+                                    <MudItem xs="12" sm="6">
+                                        <MudTextField @bind-Value="_editingItem.Name" Label="Item Name" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="6">
+                                        <MudSelect T="Guid" @bind-Value="_editingItem.CategoryId" Label="Category" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                            @foreach (var cat in _categories)
+                                            {
+                                                <MudSelectItem Value="@cat.Id">@cat.Name</MudSelectItem>
+                                            }
+                                        </MudSelect>
+                                    </MudItem>
+                                    <MudItem xs="12" sm="4">
+                                        <MudNumericField T="decimal" @bind-Value="_editingItem.BasePrice" Label="Base Price (£)"
+                                                         Variant="Variant.Outlined" Margin="Margin.Dense" Min="0m" Step="0.10m" Format="F2" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="4">
+                                        <MudNumericField T="int" @bind-Value="_editingItem.SortOrder" Label="Sort Order"
+                                                         Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                    <MudItem xs="12" sm="4" Class="d-flex align-center">
+                                        <MudSwitch T="bool" @bind-Value="_editingItem.IsAvailable" Color="Color.Success" Label="Available" />
+                                    </MudItem>
+                                    <MudItem xs="12">
+                                        <MudTextField @bind-Value="_editingItem.Description" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                    <MudItem xs="12">
+                                        <MudTextField @bind-Value="_allergensCsv" Label="Allergens (comma-separated, e.g. Gluten, Dairy)"
+                                                      Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                </MudGrid>
+                                <MudStack Row="true" Spacing="2" Class="mt-3">
+                                    <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="SaveMenuItemAsync">Save Item</MudButton>
+                                    <MudButton Variant="Variant.Text" OnClick="@(() => _editingItem = null)">Cancel</MudButton>
+                                </MudStack>
+                            </MudPaper>
+                        }
+
+                        <MudTable Items="FilteredItems" Dense="true" Hover="true" Striped="true" Elevation="0">
+                            <HeaderContent>
+                                <MudTh>Item</MudTh>
+                                <MudTh>Category</MudTh>
+                                <MudTh>Price</MudTh>
+                                <MudTh>Status</MudTh>
+                                <MudTh Style="text-align:right;">Actions</MudTh>
+                            </HeaderContent>
+                            <RowTemplate>
+                                <MudTd DataLabel="Item">
+                                    <b>@context.Name</b>
+                                    @if (!string.IsNullOrWhiteSpace(context.Description))
+                                    {
+                                        <div class="mud-typography-caption mud-text-secondary">@context.Description</div>
+                                    }
+                                </MudTd>
+                                <MudTd DataLabel="Category">@GetCategoryName(context.CategoryId)</MudTd>
+                                <MudTd DataLabel="Price"><b>@Settings.Store.CurrencySymbol@context.BasePrice.ToString("0.00")</b></MudTd>
+                                <MudTd DataLabel="Status">
+                                    <MudChip T="string" Size="Size.Small" Color="@(context.IsAvailable ? Color.Success : Color.Default)">
+                                        @(context.IsAvailable ? "Available" : "Sold Out")
+                                    </MudChip>
+                                </MudTd>
+                                <MudTd Style="text-align:right;">
+                                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit"
+                                                   OnClick="@(() => EditMenuItem(context))" />
+                                    <MudIconButton Size="Size.Small" Color="Color.Warning"
+                                                   Icon="@(context.IsAvailable ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                                                   OnClick="@(() => ToggleAvailabilityAsync(context))" />
+                                    <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.DeleteOutline"
+                                                   OnClick="@(() => DeleteMenuItemAsync(context))" />
+                                </MudTd>
+                            </RowTemplate>
+                        </MudTable>
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <!-- TAB 3: MODIFIER GROUPS & TOPPINGS -->
+        <MudTabPanel Text="Modifiers & Toppings" Icon="@Icons.Material.Filled.Tune">
+            <MudGrid Spacing="3">
+                <MudItem xs="12" md="5">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">Modifier Groups</MudText>
+                        <MudStack Spacing="2">
+                            @foreach (var grp in _modifierGroups)
+                            {
+                                <MudPaper Outlined="true" Class="pa-3" Style="cursor:pointer;" @onclick="@(() => EditModifierGroup(grp))">
+                                    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                                        <div>
+                                            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">@grp.Name</MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                Min: @grp.MinSelections • Max: @grp.MaxSelections • @grp.Options.Count options
+                                            </MudText>
+                                        </div>
+                                        <MudIcon Icon="@Icons.Material.Filled.Edit" Size="Size.Small" />
+                                    </MudStack>
+                                </MudPaper>
+                            }
+                        </MudStack>
+                    </MudPaper>
+                </MudItem>
+                <MudItem xs="12" md="7">
+                    @if (_editingModifierGroup is null)
+                    {
+                        <MudPaper Outlined="true" Class="pa-6 text-center">
+                            <MudText Typo="Typo.body1" Color="Color.Secondary">
+                                Select a modifier group on the left to edit its options, min/max rules, or extra topping prices.
+                            </MudText>
+                        </MudPaper>
+                    }
+                    else
+                    {
+                        <MudPaper Outlined="true" Class="pa-4">
+                            <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">Edit: @_editingModifierGroup.Name</MudText>
+                            <MudGrid Spacing="2" Class="mb-3">
+                                <MudItem xs="12" sm="6">
+                                    <MudTextField @bind-Value="_editingModifierGroup.Name" Label="Group Name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                </MudItem>
+                                <MudItem xs="6" sm="3">
+                                    <MudNumericField T="int" @bind-Value="_editingModifierGroup.MinSelections" Label="Min Required" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" />
+                                </MudItem>
+                                <MudItem xs="6" sm="3">
+                                    <MudNumericField T="int" @bind-Value="_editingModifierGroup.MaxSelections" Label="Max Allowed" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1" />
+                                </MudItem>
+                            </MudGrid>
+
+                            <MudText Typo="Typo.subtitle2" Class="mb-2">Options &amp; Price Deltas</MudText>
+                            <MudStack Spacing="2" Class="mb-3">
+                                @foreach (var opt in _editingModifierGroup.Options.ToList())
+                                {
+                                    <MudGrid Spacing="1" Class="align-center">
+                                        <MudItem xs="6">
+                                            <MudTextField @bind-Value="opt.Name" Label="Option Name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                        </MudItem>
+                                        <MudItem xs="4">
+                                            <MudNumericField T="decimal" @bind-Value="opt.PriceDelta" Label="+ Price (£)" Variant="Variant.Outlined" Margin="Margin.Dense" Format="F2" Step="0.10m" />
+                                        </MudItem>
+                                        <MudItem xs="2">
+                                            <MudIconButton Color="Color.Error" Icon="@Icons.Material.Filled.DeleteOutline"
+                                                           OnClick="@(() => _editingModifierGroup.Options.Remove(opt))" />
+                                        </MudItem>
+                                    </MudGrid>
+                                }
+                            </MudStack>
+
+                            <MudStack Row="true" Spacing="2">
+                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add"
+                                           OnClick="@(() => _editingModifierGroup.Options.Add(new ModifierOption { Id = Guid.NewGuid(), GroupId = _editingModifierGroup.Id, Name = "New Option", PriceDelta = 0m, SortOrder = _editingModifierGroup.Options.Count + 1 }))">
+                                    Add Option
+                                </MudButton>
+                                <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="SaveModifierGroupAsync">
+                                    Save Modifier Group
+                                </MudButton>
+                            </MudStack>
+                        </MudPaper>
+                    }
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <!-- TAB 4: PROMO CODES & LOYALTY -->
+        <MudTabPanel Text="Promos & Loyalty" Icon="@Icons.Material.Filled.LocalOffer">
+            <MudGrid Spacing="4">
+                <MudItem xs="12" md="7">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-3">
+                            <MudText Typo="Typo.h6" Class="font-weight-bold">Promo &amp; Discount Codes</MudText>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+                                       OnClick="StartNewPromo">New Promo</MudButton>
+                        </MudStack>
+
+                        @if (_editingPromo is not null)
+                        {
+                            <MudPaper Class="pa-3 mb-3" Elevation="2">
+                                <MudGrid Spacing="2">
+                                    <MudItem xs="6">
+                                        <MudTextField @bind-Value="_editingPromo.Code" Label="Code (e.g. WELCOME10)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                    <MudItem xs="6">
+                                        <MudSelect T="DiscountType" @bind-Value="_editingPromo.DiscountType" Label="Type" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                            <MudSelectItem Value="DiscountType.Percentage">Percentage (%)</MudSelectItem>
+                                            <MudSelectItem Value="DiscountType.Fixed">Fixed (£)</MudSelectItem>
+                                        </MudSelect>
+                                    </MudItem>
+                                    <MudItem xs="4">
+                                        <MudNumericField T="decimal" @bind-Value="_editingPromo.DiscountValue" Label="Value" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0.5m" />
+                                    </MudItem>
+                                    <MudItem xs="4">
+                                        <MudNumericField T="decimal" @bind-Value="_editingPromo.MinOrderAmount" Label="Min Order (£)" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0m" />
+                                    </MudItem>
+                                    <MudItem xs="4" Class="d-flex align-center">
+                                        <MudSwitch T="bool" @bind-Value="_editingPromo.IsActive" Color="Color.Success" Label="Active" />
+                                    </MudItem>
+                                    <MudItem xs="12">
+                                        <MudTextField @bind-Value="_editingPromo.Description" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                </MudGrid>
+                                <MudStack Row="true" Spacing="2" Class="mt-2">
+                                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" OnClick="SavePromoAsync">Save</MudButton>
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => _editingPromo = null)">Cancel</MudButton>
+                                </MudStack>
+                            </MudPaper>
+                        }
+
+                        <MudTable Items="_promos" Dense="true" Hover="true" Elevation="0">
+                            <HeaderContent>
+                                <MudTh>Code</MudTh>
+                                <MudTh>Discount</MudTh>
+                                <MudTh>Min Order</MudTh>
+                                <MudTh>Status</MudTh>
+                                <MudTh></MudTh>
+                            </HeaderContent>
+                            <RowTemplate>
+                                <MudTd><b>@context.Code</b><div class="mud-typography-caption mud-text-secondary">@context.Description</div></MudTd>
+                                <MudTd>@(context.DiscountType == DiscountType.Percentage ? $"{context.DiscountValue:0.##}%" : $"{Settings.Store.CurrencySymbol}{context.DiscountValue:0.00}")</MudTd>
+                                <MudTd>@Settings.Store.CurrencySymbol@context.MinOrderAmount.ToString("0.00")</MudTd>
+                                <MudTd><MudChip T="string" Size="Size.Small" Color="@(context.IsActive ? Color.Success : Color.Default)">@(context.IsActive ? "Active" : "Paused")</MudChip></MudTd>
+                                <MudTd>
+                                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" OnClick="@(() => _editingPromo = context)" />
+                                    <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.DeleteOutline" OnClick="@(() => DeletePromoAsync(context))" />
+                                </MudTd>
+                            </RowTemplate>
+                        </MudTable>
+                    </MudPaper>
+                </MudItem>
+
+                <MudItem xs="12" md="5">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-2 font-weight-bold">Customer Loyalty Points</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+                            Customers earn @_editStore.LoyaltyPointsPerPound pt per £1 spent on direct orders.
+                        </MudText>
+                        <MudTable Items="_loyaltyAccounts" Dense="true" Hover="true" Elevation="0">
+                            <HeaderContent>
+                                <MudTh>Customer</MudTh>
+                                <MudTh>Phone</MudTh>
+                                <MudTh>Points</MudTh>
+                            </HeaderContent>
+                            <RowTemplate>
+                                <MudTd>@context.CustomerName</MudTd>
+                                <MudTd>@context.Phone</MudTd>
+                                <MudTd><MudChip T="string" Size="Size.Small" Color="Color.Primary">@context.Points pts</MudChip></MudTd>
+                            </RowTemplate>
+                        </MudTable>
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <!-- TAB 4: OPENING HOURS & BUSY MODE -->
+        <MudTabPanel Text="Hours & Busy Mode" Icon="@Icons.Material.Filled.Schedule">
+            <MudGrid Spacing="4">
+                <MudItem xs="12" md="5">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">Live Busy-Mode Throttling</MudText>
+                        <MudStack Spacing="2">
+                            <MudButton Variant="@(_editStore.BusyMode == StoreBusyMode.Normal ? Variant.Filled : Variant.Outlined)"
+                                       Color="Color.Success" FullWidth="true" Size="Size.Large"
+                                       OnClick="@(() => SetBusyModeAsync(StoreBusyMode.Normal))">
+                                Normal — Accepting Orders Normally
+                            </MudButton>
+                            <MudButton Variant="@(_editStore.BusyMode == StoreBusyMode.Busy ? Variant.Filled : Variant.Outlined)"
+                                       Color="Color.Warning" FullWidth="true" Size="Size.Large"
+                                       OnClick="@(() => SetBusyModeAsync(StoreBusyMode.Busy))">
+                                Busy — Add +@_editStore.BusyExtraMinutes mins Wait Banner
+                            </MudButton>
+                            <MudButton Variant="@(_editStore.BusyMode == StoreBusyMode.Paused ? Variant.Filled : Variant.Outlined)"
+                                       Color="Color.Error" FullWidth="true" Size="Size.Large"
+                                       OnClick="@(() => SetBusyModeAsync(StoreBusyMode.Paused))">
+                                Paused — Temporarily Stop Online Orders
+                            </MudButton>
+                            <MudNumericField T="int" @bind-Value="_editStore.BusyExtraMinutes" Label="Extra Wait Minutes (Busy Mode)"
+                                             Variant="Variant.Outlined" Margin="Margin.Dense" Min="5" Max="90" Step="5" Class="mt-2" />
+                            <MudSwitch T="bool" @bind-Value="_editStore.EnforceOpeningHours" Color="Color.Primary"
+                                       Label="Automatically Close Online Storefront Outside Opening Hours" />
+                        </MudStack>
+                    </MudPaper>
+                </MudItem>
+
+                <MudItem xs="12" md="7">
+                    <MudPaper Outlined="true" Class="pa-4">
+                        <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">Weekly Opening Hours</MudText>
+                        <MudStack Spacing="2">
+                            @foreach (var day in _editStore.OpeningHours)
+                            {
+                                <MudGrid Spacing="2" Class="align-center">
+                                    <MudItem xs="3">
+                                        <MudText Typo="Typo.subtitle2">@day.Day</MudText>
+                                    </MudItem>
+                                    <MudItem xs="3">
+                                        <MudSwitch T="bool" @bind-Value="day.IsOpen" Color="Color.Success" Label="@(day.IsOpen ? "Open" : "Closed")" />
+                                    </MudItem>
+                                    <MudItem xs="3">
+                                        <MudTextField @bind-Value="day.OpenTime" Label="Open" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(!day.IsOpen)" />
+                                    </MudItem>
+                                    <MudItem xs="3">
+                                        <MudTextField @bind-Value="day.CloseTime" Label="Close" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="@(!day.IsOpen)" />
+                                    </MudItem>
+                                </MudGrid>
+                            }
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-3"
+                                       OnClick="@(() => SaveSettingsAsync("Opening hours & busy-mode settings saved!"))">
+                                Save Hours &amp; Busy Settings
+                            </MudButton>
+                        </MudStack>
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+
+        <!-- TAB 5: Z-REPORT, ANALYTICS & SMS LOG -->
+        <MudTabPanel Text="Z-Report & SMS Log" Icon="@Icons.Material.Filled.Assessment">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-4">
+                <MudButton Variant="@(_reportRangeDays == 0 ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" OnClick="@(() => LoadReportAsync(0))">Today (Z-Report)</MudButton>
+                <MudButton Variant="@(_reportRangeDays == 7 ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" OnClick="@(() => LoadReportAsync(7))">Last 7 Days</MudButton>
+                <MudButton Variant="@(_reportRangeDays == 30 ? Variant.Filled : Variant.Outlined)" Color="Color.Primary" OnClick="@(() => LoadReportAsync(30))">Last 30 Days</MudButton>
+                <MudSpacer />
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@(() => LoadReportAsync(_reportRangeDays))">Refresh</MudButton>
+            </MudStack>
+
+            @if (_zReport is not null)
+            {
+                <MudGrid Spacing="3" Class="mb-4">
+                    <MudItem xs="6" md="3">
+                        <MudPaper Class="pa-4" Elevation="2">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Gross Sales</MudText>
+                            <MudText Typo="Typo.h4" Color="Color.Success" Class="font-weight-bold">@Settings.Store.CurrencySymbol@_zReport.GrossSales.ToString("0.00")</MudText>
+                            <MudText Typo="Typo.caption">VAT Incl (20% Hot): @Settings.Store.CurrencySymbol@_zReport.VatIncluded.ToString("0.00")</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display:block;">
+                                Hot (20%): @Settings.Store.CurrencySymbol@_zReport.StandardRatedSales.ToString("0.00") · Cold (0%): @Settings.Store.CurrencySymbol@_zReport.ZeroRatedSales.ToString("0.00")
+                            </MudText>
+                        </MudPaper>
+                    </MudItem>
+                    <MudItem xs="6" md="3">
+                        <MudPaper Class="pa-4" Elevation="2">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Completed / Active Orders</MudText>
+                            <MudText Typo="Typo.h4" Class="font-weight-bold">@_zReport.TotalOrders</MudText>
+                            <MudText Typo="Typo.caption">Avg Order: @Settings.Store.CurrencySymbol@_zReport.AverageOrderValue.ToString("0.00")</MudText>
+                        </MudPaper>
+                    </MudItem>
+                    <MudItem xs="6" md="3">
+                        <MudPaper Class="pa-4" Elevation="2">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Payment Split</MudText>
+                            <MudText Typo="Typo.body2">Cash: <b>@Settings.Store.CurrencySymbol@_zReport.CashSales.ToString("0.00")</b></MudText>
+                            <MudText Typo="Typo.body2">Card Till: <b>@Settings.Store.CurrencySymbol@_zReport.CardTerminalSales.ToString("0.00")</b></MudText>
+                            <MudText Typo="Typo.body2">Stripe Online: <b>@Settings.Store.CurrencySymbol@_zReport.StripeOnlineSales.ToString("0.00")</b></MudText>
+                        </MudPaper>
+                    </MudItem>
+                    <MudItem xs="6" md="3">
+                        <MudPaper Class="pa-4" Elevation="2">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Channel Split &amp; Delivery</MudText>
+                            <MudText Typo="Typo.body2">Web: <b>@_zReport.WebStorefrontOrders</b> | Walk-in: <b>@_zReport.WalkInOrders</b> | Phone: <b>@_zReport.PhoneOrders</b></MudText>
+                            <MudText Typo="Typo.body2">Delivery Fees: <b>@Settings.Store.CurrencySymbol@_zReport.TotalDeliveryFees.ToString("0.00")</b></MudText>
+                            <MudText Typo="Typo.body2">Discounts: <b>-@Settings.Store.CurrencySymbol@_zReport.TotalDiscounts.ToString("0.00")</b></MudText>
+                        </MudPaper>
+                    </MudItem>
+                </MudGrid>
+
+                <MudGrid Spacing="3">
+                    <MudItem xs="12" md="5">
+                        <MudPaper Outlined="true" Class="pa-4">
+                            <MudText Typo="Typo.h6" Class="mb-2 font-weight-bold">Top Selling Items</MudText>
+                            <MudTable Items="_zReport.TopItems" Dense="true" Elevation="0">
+                                <HeaderContent>
+                                    <MudTh>Item</MudTh>
+                                    <MudTh>Qty</MudTh>
+                                    <MudTh>Revenue</MudTh>
+                                </HeaderContent>
+                                <RowTemplate>
+                                    <MudTd>@context.ItemName</MudTd>
+                                    <MudTd><b>@context.QuantitySold</b></MudTd>
+                                    <MudTd>@Settings.Store.CurrencySymbol@context.Revenue.ToString("0.00")</MudTd>
+                                </RowTemplate>
+                            </MudTable>
+                        </MudPaper>
+                    </MudItem>
+
+                    <MudItem xs="12" md="7">
+                        <MudPaper Outlined="true" Class="pa-4">
+                            <MudText Typo="Typo.h6" Class="mb-2 font-weight-bold">SMS / WhatsApp Notification Log</MudText>
+                            @if (_notificationLogs.Count == 0)
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                    No status alerts sent yet. Advance an order on KDS (/kds) with a customer phone number to trigger an alert!
+                                </MudText>
+                            }
+                            else
+                            {
+                                <MudTable Items="_notificationLogs.Take(10)" Dense="true" Elevation="0">
+                                    <HeaderContent>
+                                        <MudTh>Order</MudTh>
+                                        <MudTh>To</MudTh>
+                                        <MudTh>Message</MudTh>
+                                        <MudTh>Status</MudTh>
+                                    </HeaderContent>
+                                    <RowTemplate>
+                                        <MudTd>#@context.OrderNumber</MudTd>
+                                        <MudTd>@context.RecipientPhone</MudTd>
+                                        <MudTd><span class="mud-typography-caption">@context.Message</span></MudTd>
+                                        <MudTd><MudChip T="string" Size="Size.Small" Color="Color.Info">@context.Status</MudChip></MudTd>
+                                    </RowTemplate>
+                                </MudTable>
+                            }
+                        </MudPaper>
+                    </MudItem>
+                </MudGrid>
+            }
+        </MudTabPanel>
+
+        <!-- TAB 7: PRINTERS & HARDWARE -->
+        <MudTabPanel Text="Printers &amp; Hardware" Icon="@Icons.Material.Filled.Print">
+            <MudGrid Spacing="4">
+                <MudItem xs="12" md="7">
+                    <MudPaper Class="pa-5" Elevation="2">
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-3">
+                            <MudText Typo="Typo.h6" Class="font-weight-bold">Thermal Receipt &amp; Kitchen Printers</MudText>
+                            <MudToggleGroup T="string" Value="_printerRole" ValueChanged="OnPrinterRoleChanged" Color="Color.Primary" Size="Size.Small">
+                                <MudToggleItem Value="@("Counter")" Text="Counter Till" />
+                                <MudToggleItem Value="@("Kitchen")" Text="Kitchen Ticket" />
+                            </MudToggleGroup>
+                        </MudStack>
+
+                        <MudStack Spacing="3">
+                            <MudTextField @bind-Value="_printerConfig.Name" Label="Printer Label" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudSelect T="string" @bind-Value="_printerConfig.ConnectionType" Label="Connection Type" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                <MudSelectItem Value="@("NetworkTcp")">LAN / Wi-Fi Thermal Printer (TCP 9100)</MudSelectItem>
+                                <MudSelectItem Value="@("BluetoothSpp")">Bluetooth Thermal Printer (SPP — Android Tablet)</MudSelectItem>
+                                <MudSelectItem Value="@("UsbRaw")">USB Direct Printer (/dev/usb/lp0 — Raspberry Pi / Linux)</MudSelectItem>
+                                <MudSelectItem Value="@("DryRunConsole")">Dry-Run / Test Mode (No Paper)</MudSelectItem>
+                            </MudSelect>
+
+                            @if (_printerConfig.ConnectionType == "NetworkTcp")
+                            {
+                                <MudGrid Spacing="2">
+                                    <MudItem xs="8">
+                                        <MudTextField @bind-Value="_printerConfig.Host" Label="Printer IP Address" Placeholder="192.168.1.100" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                    <MudItem xs="4">
+                                        <MudNumericField @bind-Value="_printerConfig.Port" Label="Port" Min="1" Max="65535" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                    </MudItem>
+                                </MudGrid>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Info" StartIcon="@Icons.Material.Filled.WifiFind"
+                                               Disabled="_scanningPrinters" OnClick="ScanLanPrintersAsync">
+                                        @(_scanningPrinters ? "Scanning LAN..." : "Scan Wi-Fi / LAN Printers (Port 9100)")
+                                    </MudButton>
+                                </MudStack>
+                                @if (_discoveredIps.Count > 0)
+                                {
+                                    <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1">
+                                        @foreach (var ip in _discoveredIps)
+                                        {
+                                            <MudChip T="string" Color="Color.Success" Variant="Variant.Filled" OnClick="@(() => _printerConfig.Host = ip)">
+                                                Use @ip
+                                            </MudChip>
+                                        }
+                                    </MudStack>
+                                }
+                            }
+                            else if (_printerConfig.ConnectionType == "BluetoothSpp")
+                            {
+                                <MudTextField @bind-Value="_printerConfig.BluetoothAddress" Label="Paired Bluetooth MAC Address"
+                                              Placeholder="DC:0D:30:12:34:56" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            }
+                            else if (_printerConfig.ConnectionType == "UsbRaw")
+                            {
+                                <MudTextField @bind-Value="_printerConfig.DevicePath" Label="USB Device Path"
+                                              Placeholder="/dev/usb/lp0" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            }
+
+                            <MudGrid Spacing="2">
+                                <MudItem xs="6">
+                                    <MudSelect T="int" @bind-Value="_printerConfig.PaperWidthMm" Label="Paper Roll Width" Variant="Variant.Outlined" Margin="Margin.Dense">
+                                        <MudSelectItem Value="80">80mm Standard (48 cols)</MudSelectItem>
+                                        <MudSelectItem Value="58">58mm Compact (32 cols)</MudSelectItem>
+                                    </MudSelect>
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudNumericField @bind-Value="_printerConfig.Copies" Label="Copies Per Order" Min="1" Max="3" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                                </MudItem>
+                            </MudGrid>
+
+                            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="3">
+                                <MudSwitch @bind-Value="_printerConfig.AutoPrintOnOrder" Color="Color.Primary" Label="Auto-Print New Orders" />
+                                <MudSwitch @bind-Value="_printerConfig.AutoCut" Color="Color.Primary" Label="Auto-Cut Paper" />
+                                <MudSwitch @bind-Value="_printerConfig.OpenCashDrawer" Color="Color.Primary" Label="Kick Cash Drawer (Cash)" />
+                            </MudStack>
+
+                            <MudStack Row="true" Spacing="2" Class="mt-2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SavePrinterConfigAsync">
+                                    Save @_printerRole Printer
+                                </MudButton>
+                                <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.ReceiptLong" OnClick="PrintTestPageAsync">
+                                    1-Tap Test Print
+                                </MudButton>
+                            </MudStack>
+                        </MudStack>
+                    </MudPaper>
+                </MudItem>
+                <MudItem xs="12" md="5">
+                    <MudPaper Class="pa-5" Elevation="2">
+                        <MudText Typo="Typo.h6" Class="font-weight-bold mb-2">Hardware Mode</MudText>
+                        <MudAlert Severity="@(PrinterSetup.SupportsDirectHardware ? Severity.Success : Severity.Info)" Dense="true" Class="mb-3">
+                            @(PrinterSetup.SupportsDirectHardware
+                                ? "Direct hardware printing active (Android MAUI / Local SQLite retry queue)."
+                                : "Running in Web Browser mode. Settings are saved locally; install the Android Kiosk APK for direct LAN/Bluetooth printing.")
+                        </MudAlert>
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">
+                            Compatible with any standard ESC/POS 58mm or 80mm thermal printer (Epson, Star, Sunmi, Xprinter, Rongta, Munbyn) with zero proprietary cloud bridge fees.
+                        </MudText>
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        </MudTabPanel>
+    </MudTabs>
+</MudContainer>
+
+@code {
+    private StoreConfig _editStore = new();
+    private decimal _vatPercent = 20m;
+    private bool _savingSettings;
+
+    private List<Category> _categories = new();
+    private List<MenuItem> _items = new();
+    private Guid _filterCategoryId = Guid.Empty;
+
+    private Category? _editingCategory;
+    private MenuItem? _editingItem;
+    private string _allergensCsv = string.Empty;
+
+    private List<PromoCode> _promos = new();
+    private PromoCode? _editingPromo;
+    private List<ModifierGroup> _modifierGroups = new();
+    private ModifierGroup? _editingModifierGroup;
+    private List<LoyaltyAccount> _loyaltyAccounts = new();
+    private List<NotificationLog> _notificationLogs = new();
+    private ZReportSummary? _zReport;
+    private int _reportRangeDays;
+
+    // Printer Setup State
+    private string _printerRole = "Counter";
+    private PrinterConfigDto _printerConfig = new();
+    private bool _scanningPrinters;
+    private List<string> _discoveredIps = new();
+
+    private IEnumerable<MenuItem> FilteredItems =>
+        _filterCategoryId == Guid.Empty
+            ? _items
+            : _items.Where(i => i.CategoryId == _filterCategoryId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var current = await Supabase.GetStoreSettingsAsync();
+        _editStore = new StoreConfig
+        {
+            StoreName = current.StoreName,
+            AddressLine1 = current.AddressLine1,
+            City = current.City,
+            Postcode = current.Postcode,
+            Phone = current.Phone,
+            CurrencySymbol = current.CurrencySymbol,
+            VatRate = current.VatRate,
+            DefaultDeliveryFee = current.DefaultDeliveryFee,
+            FreeDeliveryOver = current.FreeDeliveryOver,
+            MinimumDeliveryOrder = current.MinimumDeliveryOrder,
+            MaxDeliveryMiles = current.MaxDeliveryMiles > 0 ? current.MaxDeliveryMiles : 5.0,
+            BusyMode = current.BusyMode,
+            BusyExtraMinutes = current.BusyExtraMinutes,
+            EnforceOpeningHours = current.EnforceOpeningHours,
+            OpeningHours = current.OpeningHours.Count > 0 ? current.OpeningHours : DayOpeningHours.CreateDefaultUkTakeawayWeek(),
+            LoyaltyEnabled = current.LoyaltyEnabled,
+            LoyaltyPointsPerPound = current.LoyaltyPointsPerPound,
+            SmsNotificationsEnabled = current.SmsNotificationsEnabled,
+            NotificationChannel = current.NotificationChannel
+        };
+        _vatPercent = Math.Round(current.VatRate * 100m, 2);
+
+        await ReloadMenuAsync();
+        await ReloadGrowthDataAsync();
+        await LoadReportAsync(0);
+        _printerConfig = await PrinterSetup.GetPrinterConfigAsync(_printerRole);
+    }
+
+    private async Task ReloadGrowthDataAsync()
+    {
+        _promos = await Supabase.GetPromoCodesAsync();
+        _modifierGroups = await Supabase.GetModifierGroupsAsync();
+        _loyaltyAccounts = await Supabase.GetLoyaltyAccountsAsync();
+        _notificationLogs = await Supabase.GetNotificationLogsAsync();
+    }
+
+    private void EditModifierGroup(ModifierGroup grp)
+    {
+        _editingModifierGroup = new ModifierGroup
+        {
+            Id = grp.Id,
+            Name = grp.Name,
+            MinSelections = grp.MinSelections,
+            MaxSelections = grp.MaxSelections,
+            Options = grp.Options.Select(o => new ModifierOption
+            {
+                Id = o.Id,
+                GroupId = o.GroupId,
+                Name = o.Name,
+                PriceDelta = o.PriceDelta,
+                SortOrder = o.SortOrder
+            }).ToList()
+        };
+    }
+
+    private async Task SaveModifierGroupAsync()
+    {
+        if (_editingModifierGroup is null) return;
+        await Supabase.SaveModifierGroupAsync(_editingModifierGroup);
+        _modifierGroups = await Supabase.GetModifierGroupsAsync();
+        Snackbar.Add($"Saved modifier group '{_editingModifierGroup.Name}'!", Severity.Success);
+    }
+
+    private async Task LoadReportAsync(int daysBack)
+    {
+        _reportRangeDays = daysBack;
+        var allOrders = await Supabase.GetAllOrdersAsync();
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var from = daysBack == 0 ? today : today.AddDays(-daysBack);
+        _zReport = SalesReportCalculator.GenerateZReport(allOrders, from, today, _editStore.VatRate);
+        _notificationLogs = await Supabase.GetNotificationLogsAsync();
+    }
+
+    private async Task SetBusyModeAsync(StoreBusyMode mode)
+    {
+        _editStore.BusyMode = mode;
+        await SaveSettingsAsync();
+    }
+
+    private void StartNewPromo() =>
+        _editingPromo = new PromoCode { DiscountType = DiscountType.Percentage, DiscountValue = 10m, MinOrderAmount = 10m, IsActive = true };
+
+    private async Task SavePromoAsync()
+    {
+        if (_editingPromo is null || string.IsNullOrWhiteSpace(_editingPromo.Code))
+        {
+            Snackbar.Add("Promo code text is required.", Severity.Warning);
+            return;
+        }
+        await Supabase.SavePromoCodeAsync(_editingPromo);
+        _editingPromo = null;
+        await ReloadGrowthDataAsync();
+        Snackbar.Add("Promo code saved!", Severity.Success);
+    }
+
+    private async Task DeletePromoAsync(PromoCode promo)
+    {
+        await Supabase.DeletePromoCodeAsync(promo.Id);
+        await ReloadGrowthDataAsync();
+        Snackbar.Add($"Deleted promo '{promo.Code}'.", Severity.Info);
+    }
+
+    private async Task ReloadMenuAsync()
+    {
+        var (cats, items) = await Supabase.GetMenuCatalogueAsync(includeInactive: true);
+        _categories = cats;
+        _items = items;
+    }
+
+    private async Task SaveSettingsAsync(string? toastMessage = null)
+    {
+        _savingSettings = true;
+        _editStore.VatRate = Math.Clamp(_vatPercent / 100m, 0m, 1m);
+        await Supabase.SaveStoreSettingsAsync(_editStore);
+        _savingSettings = false;
+        Snackbar.Add(toastMessage ?? "Store & delivery settings saved!", Severity.Success);
+    }
+
+    private void OnFilterCategoryChanged(Guid catId) => _filterCategoryId = catId;
+
+    private void StartNewCategory() =>
+        _editingCategory = new Category { SortOrder = _categories.Count + 1, IsActive = true };
+
+    private void EditCategory(Category cat) =>
+        _editingCategory = new Category
+        {
+            Id = cat.Id,
+            Name = cat.Name,
+            Description = cat.Description,
+            SortOrder = cat.SortOrder,
+            IsActive = cat.IsActive
+        };
+
+    private async Task SaveCategoryAsync()
+    {
+        if (_editingCategory is null || string.IsNullOrWhiteSpace(_editingCategory.Name))
+        {
+            Snackbar.Add("Category name is required.", Severity.Warning);
+            return;
+        }
+        await Supabase.SaveCategoryAsync(_editingCategory);
+        _editingCategory = null;
+        await ReloadMenuAsync();
+        Snackbar.Add("Category saved.", Severity.Success);
+    }
+
+    private async Task DeleteCategoryAsync(Category cat)
+    {
+        await Supabase.DeleteCategoryAsync(cat.Id);
+        if (_filterCategoryId == cat.Id) _filterCategoryId = Guid.Empty;
+        await ReloadMenuAsync();
+        Snackbar.Add($"Deleted category '{cat.Name}'.", Severity.Info);
+    }
+
+    private void StartNewMenuItem()
+    {
+        var defaultCat = _filterCategoryId != Guid.Empty
+            ? _filterCategoryId
+            : _categories.FirstOrDefault()?.Id ?? Guid.Empty;
+        _editingItem = new MenuItem { CategoryId = defaultCat, IsAvailable = true, SortOrder = _items.Count + 1 };
+        _allergensCsv = string.Empty;
+    }
+
+    private void EditMenuItem(MenuItem item)
+    {
+        _editingItem = new MenuItem
+        {
+            Id = item.Id,
+            CategoryId = item.CategoryId,
+            Name = item.Name,
+            Description = item.Description,
+            BasePrice = item.BasePrice,
+            ImageUrl = item.ImageUrl,
+            Allergens = item.Allergens.ToList(),
+            IsAvailable = item.IsAvailable,
+            SortOrder = item.SortOrder
+        };
+        _allergensCsv = string.Join(", ", item.Allergens);
+    }
+
+    private async Task SaveMenuItemAsync()
+    {
+        if (_editingItem is null || string.IsNullOrWhiteSpace(_editingItem.Name))
+        {
+            Snackbar.Add("Menu item name is required.", Severity.Warning);
+            return;
+        }
+        if (_editingItem.CategoryId == Guid.Empty)
+        {
+            Snackbar.Add("Please select a category.", Severity.Warning);
+            return;
+        }
+
+        _editingItem.Allergens = _allergensCsv
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+
+        await Supabase.SaveMenuItemAsync(_editingItem);
+        _editingItem = null;
+        await ReloadMenuAsync();
+        Snackbar.Add("Menu item saved!", Severity.Success);
+    }
+
+    private async Task ToggleAvailabilityAsync(MenuItem item)
+    {
+        item.IsAvailable = !item.IsAvailable;
+        await Supabase.SaveMenuItemAsync(item);
+        await ReloadMenuAsync();
+        Snackbar.Add($"{item.Name} marked {(item.IsAvailable ? "Available" : "Sold Out")}.", Severity.Info);
+    }
+
+    private async Task DeleteMenuItemAsync(MenuItem item)
+    {
+        await Supabase.DeleteMenuItemAsync(item.Id);
+        await ReloadMenuAsync();
+        Snackbar.Add($"Deleted '{item.Name}'.", Severity.Info);
+    }
+
+    private string GetCategoryName(Guid catId) =>
+        _categories.FirstOrDefault(c => c.Id == catId)?.Name ?? "—";
+
+    private async Task OnPrinterRoleChanged(string role)
+    {
+        _printerRole = string.IsNullOrWhiteSpace(role) ? "Counter" : role;
+        _printerConfig = await PrinterSetup.GetPrinterConfigAsync(_printerRole);
+    }
+
+    private async Task ScanLanPrintersAsync()
+    {
+        _scanningPrinters = true;
+        StateHasChanged();
+        try
+        {
+            _discoveredIps = await PrinterSetup.ScanLanPrintersAsync();
+            Snackbar.Add(_discoveredIps.Count > 0
+                ? $"Found {_discoveredIps.Count} LAN printer(s) on port 9100!"
+                : "No port-9100 LAN printers responded. Enter IP manually or switch to Bluetooth.",
+                _discoveredIps.Count > 0 ? Severity.Success : Severity.Info);
+        }
+        finally
+        {
+            _scanningPrinters = false;
+        }
+    }
+
+    private async Task SavePrinterConfigAsync()
+    {
+        _printerConfig.Role = _printerRole;
+        await PrinterSetup.SavePrinterConfigAsync(_printerConfig);
+        Snackbar.Add($"{_printerRole} printer settings saved.", Severity.Success);
+    }
+
+    private async Task PrintTestPageAsync()
+    {
+        _printerConfig.Role = _printerRole;
+        await PrinterSetup.SavePrinterConfigAsync(_printerConfig);
+        var (ok, msg) = await PrinterSetup.PrintTestPageAsync(Settings.Store, _printerRole);
+        Snackbar.Add(msg, ok ? Severity.Success : Severity.Error);
+    }
+}

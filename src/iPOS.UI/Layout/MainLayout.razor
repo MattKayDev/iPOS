@@ -1,0 +1,278 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject AppSettings Settings
+@inject SupabaseService Supabase
+@inject CartStateService Cart
+@inject NavigationManager Nav
+
+<MudThemeProvider @bind-IsDarkMode="_isDarkMode" Theme="_theme" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="2" Color="Color.Dark">
+        <AuthorizeView Roles="cashier,kitchen,admin,super_admin">
+            <Authorized>
+                <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start"
+                               OnClick="@(() => _drawerOpen = !_drawerOpen)" />
+            </Authorized>
+        </AuthorizeView>
+        <MudText Typo="Typo.h6" Class="ml-2 font-weight-bold">
+            @Settings.Store.StoreName
+        </MudText>
+        @if (Settings.IsOfflineKiosk)
+        {
+            <MudChip T="string" Color="Color.Success" Size="Size.Small" Variant="Variant.Filled" Class="ml-3">
+                OFFLINE KIOSK
+            </MudChip>
+        }
+        else if (Settings.IsDemoMode)
+        {
+            <MudChip T="string" Color="Color.Warning" Size="Size.Small" Variant="Variant.Filled" Class="ml-3">
+                DEMO MODE
+            </MudChip>
+        }
+        <MudSpacer />
+        <MudHidden Breakpoint="Breakpoint.SmAndDown">
+            @if (Settings.Features.EnableMarketplace || Settings.Features.EnableOnlineStorefront)
+            {
+                <AuthorizeView Roles="customer,cashier,admin,super_admin">
+                    <Authorized>
+                        @if (Settings.Features.EnableMarketplace)
+                        {
+                            <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.Explore" Href="marketplace">Marketplace</MudButton>
+                        }
+                        @if (Settings.Features.EnableOnlineStorefront)
+                        {
+                            <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.Storefront" Href="order">Order</MudButton>
+                        }
+                    </Authorized>
+                    <NotAuthorized>
+                        @if (Settings.Features.EnableMarketplace)
+                        {
+                            <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.Explore" Href="marketplace">Marketplace</MudButton>
+                        }
+                        @if (Settings.Features.EnableOnlineStorefront)
+                        {
+                            <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.Storefront" Href="order">Order</MudButton>
+                        }
+                    </NotAuthorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnablePos)
+            {
+                <AuthorizeView Roles="cashier,admin,super_admin">
+                    <Authorized>
+                        <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.PointOfSale" Href="pos">POS Till</MudButton>
+                    </Authorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnableKds || Settings.Features.EnableOrderHistory)
+            {
+                <AuthorizeView Roles="kitchen,cashier,admin,super_admin">
+                    <Authorized>
+                        @if (Settings.Features.EnableKds)
+                        {
+                            <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.Kitchen" Href="kds">KDS</MudButton>
+                        }
+                        @if (Settings.Features.EnableOrderHistory)
+                        {
+                            <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.ReceiptLong" Href="orders">Orders</MudButton>
+                        }
+                    </Authorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnableAdmin)
+            {
+                <AuthorizeView Roles="admin,super_admin">
+                    <Authorized>
+                        <MudButton Color="Color.Inherit" StartIcon="@Icons.Material.Filled.AdminPanelSettings" Href="admin">Admin</MudButton>
+                    </Authorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnablePlatformAdmin)
+            {
+                <AuthorizeView Roles="super_admin">
+                    <Authorized>
+                        <MudButton Color="Color.Secondary" Variant="Variant.Filled" Size="Size.Small" StartIcon="@Icons.Material.Filled.Hub" Href="platform" Class="ml-1">Platform</MudButton>
+                    </Authorized>
+                </AuthorizeView>
+            }
+        </MudHidden>
+        <MudTooltip Text="Toggle Dark/Light Theme">
+            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)"
+                           Color="Color.Inherit" OnClick="@(() => _isDarkMode = !_isDarkMode)" />
+        </MudTooltip>
+        <AuthorizeView>
+            <Authorized>
+                @{
+                    var roleLabel = context.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "customer";
+                    var roleColor = roleLabel switch
+                    {
+                        "super_admin" => Color.Secondary,
+                        "admin" => Color.Error,
+                        "cashier" => Color.Info,
+                        "kitchen" => Color.Success,
+                        _ => Color.Default
+                    };
+                }
+                <MudButton Variant="Variant.Outlined" Color="@roleColor" Size="Size.Small" Href="login"
+                           StartIcon="@Icons.Material.Filled.AccountCircle" Class="ml-1" Style="text-transform: capitalize; white-space: nowrap;">
+                    @roleLabel.Replace("_", " ")
+                </MudButton>
+            </Authorized>
+            <NotAuthorized>
+                <MudIconButton Icon="@Icons.Material.Filled.AccountCircle" Color="Color.Inherit" Href="login" />
+            </NotAuthorized>
+        </AuthorizeView>
+    </MudAppBar>
+
+    <MudDrawer @bind-Open="_drawerOpen" Elevation="2" Variant="DrawerVariant.Temporary">
+        <MudDrawerHeader>
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.h6">@Settings.Store.StoreName</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">iPOS v2 Platform</MudText>
+            </MudStack>
+        </MudDrawerHeader>
+        <MudNavMenu>
+            @if (!Settings.IsOfflineKiosk)
+            {
+                <AuthorizeView Roles="cashier,kitchen,admin,super_admin">
+                    <Authorized>
+                        <MudNavLink Href="" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Home">Overview</MudNavLink>
+                    </Authorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnableMarketplace || Settings.Features.EnableOnlineStorefront)
+            {
+                <AuthorizeView Roles="customer,cashier,admin,super_admin">
+                    <Authorized>
+                        @if (Settings.Features.EnableMarketplace)
+                        {
+                            <MudNavLink Href="marketplace" Icon="@Icons.Material.Filled.Explore">Marketplace Discovery</MudNavLink>
+                        }
+                        @if (Settings.Features.EnableOnlineStorefront)
+                        {
+                            <MudNavLink Href="order" Icon="@Icons.Material.Filled.Storefront">Active Storefront</MudNavLink>
+                        }
+                    </Authorized>
+                    <NotAuthorized>
+                        @if (Settings.Features.EnableMarketplace)
+                        {
+                            <MudNavLink Href="marketplace" Icon="@Icons.Material.Filled.Explore">Marketplace Discovery</MudNavLink>
+                        }
+                        @if (Settings.Features.EnableOnlineStorefront)
+                        {
+                            <MudNavLink Href="order" Icon="@Icons.Material.Filled.Storefront">Active Storefront</MudNavLink>
+                        }
+                    </NotAuthorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnablePos)
+            {
+                <AuthorizeView Roles="cashier,admin,super_admin">
+                    <Authorized>
+                        <MudNavLink Href="pos" Icon="@Icons.Material.Filled.PointOfSale">In-Store POS Terminal</MudNavLink>
+                    </Authorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnableKds || Settings.Features.EnableOrderHistory)
+            {
+                <AuthorizeView Roles="kitchen,cashier,admin,super_admin">
+                    <Authorized>
+                        @if (Settings.Features.EnableKds)
+                        {
+                            <MudNavLink Href="kds" Icon="@Icons.Material.Filled.Kitchen">Kitchen Display (KDS)</MudNavLink>
+                        }
+                        @if (Settings.Features.EnableOrderHistory)
+                        {
+                            <MudNavLink Href="orders" Icon="@Icons.Material.Filled.ReceiptLong">Order Lookup &amp; Refunds</MudNavLink>
+                        }
+                    </Authorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnableAdmin)
+            {
+                <AuthorizeView Roles="admin,super_admin">
+                    <Authorized>
+                        <MudNavLink Href="admin" Icon="@Icons.Material.Filled.AdminPanelSettings">Admin Settings &amp; Menu</MudNavLink>
+                    </Authorized>
+                </AuthorizeView>
+            }
+            @if (Settings.Features.EnablePlatformAdmin)
+            {
+                <AuthorizeView Roles="super_admin">
+                    <Authorized>
+                        <MudNavLink Href="platform" Icon="@Icons.Material.Filled.Hub">Platform Super-Admin</MudNavLink>
+                    </Authorized>
+                </AuthorizeView>
+            }
+            <MudDivider Class="my-2" />
+            <MudNavLink Href="login" Icon="@Icons.Material.Filled.Login">Account / Switch Role</MudNavLink>
+        </MudNavMenu>
+    </MudDrawer>
+
+    <MudMainContent>
+        <ErrorBoundary @ref="_errorBoundary">
+            <ChildContent>
+                @Body
+            </ChildContent>
+            <ErrorContent Context="ex">
+                <MudContainer MaxWidth="MaxWidth.Small" Class="mt-8">
+                    <MudPaper Class="pa-6 text-center" Elevation="4">
+                        <MudIcon Icon="@Icons.Material.Filled.ErrorOutline" Color="Color.Error" Size="Size.Large" />
+                        <MudText Typo="Typo.h6" Class="mt-2">Screen Recovered From an Unexpected Error</MudText>
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1 mb-4">
+                            Your local data is safe. Tap below to resume immediately.
+                        </MudText>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="RecoverFromError">
+                            Resume Till
+                        </MudButton>
+                    </MudPaper>
+                </MudContainer>
+            </ErrorContent>
+        </ErrorBoundary>
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    private bool _drawerOpen;
+    private bool _isDarkMode = true;
+    private ErrorBoundary? _errorBoundary;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Supabase.OnSettingsChanged += HandleSettingsChanged;
+        await Supabase.GetStoreSettingsAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        _errorBoundary?.Recover();
+    }
+
+    private void RecoverFromError() => _errorBoundary?.Recover();
+
+    private void HandleSettingsChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Supabase.OnSettingsChanged -= HandleSettingsChanged;
+
+    private readonly MudTheme _theme = new()
+    {
+        PaletteLight = new PaletteLight
+        {
+            Primary = "#E65100",
+            Secondary = "#263238",
+            AppbarBackground = "#1B1B1B"
+        },
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#FF6D00",
+            Secondary = "#455A64",
+            Surface = "#1E1E1E",
+            Background = "#121212",
+            AppbarBackground = "#181818"
+        }
+    };
+}

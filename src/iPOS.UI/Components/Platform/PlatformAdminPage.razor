@@ -1,0 +1,347 @@
+@page "/platform"
+@attribute [Authorize(Roles = "super_admin")]
+@inject SupabaseService Supabase
+@inject MarketplaceApiService MarketplaceApi
+@inject AppSettings Settings
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+
+<PageTitle>Platform Super-Admin — iPOS Marketplace</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Wrap="Wrap.Wrap" Class="mb-4" Spacing="2">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.Hub" Color="Color.Secondary" Size="Size.Large" />
+            <MudText Typo="Typo.h4" Class="font-weight-bold">Platform Super-Admin</MudText>
+            <MudChip T="string" Color="Color.Secondary" Size="Size.Small" Variant="Variant.Filled">Multi-Restaurant Operator</MudChip>
+        </MudStack>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.AddBusiness"
+                   OnClick="StartNewRestaurant">
+            Onboard New Takeaway
+        </MudButton>
+    </MudStack>
+
+    <!-- Cross-Platform KPI Cards -->
+    @if (_summary is not null)
+    {
+        <MudGrid Spacing="3" Class="mb-5">
+            <MudItem xs="6" md="3">
+                <MudPaper Class="pa-4" Elevation="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Active Takeaways</MudText>
+                    <MudText Typo="Typo.h4" Class="font-weight-bold">@_summary.ActiveRestaurants / @_summary.TotalRestaurants</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Success">@_summary.ConnectedStripePayouts Stripe Connected</MudText>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="6" md="3">
+                <MudPaper Class="pa-4" Elevation="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Platform GMV</MudText>
+                    <MudText Typo="Typo.h4" Color="Color.Success" Class="font-weight-bold">@Settings.Store.CurrencySymbol@_summary.TotalGmv.ToString("0.00")</MudText>
+                    <MudText Typo="Typo.caption">@_summary.TotalOrders Valid Orders</MudText>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="6" md="3">
+                <MudPaper Class="pa-4" Elevation="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Est. Platform Commission</MudText>
+                    <MudText Typo="Typo.h4" Color="Color.Primary" Class="font-weight-bold">@Settings.Store.CurrencySymbol@_summary.EstimatedPlatformCommission.ToString("0.00")</MudText>
+                    <MudText Typo="Typo.caption">Auto-split via Stripe Connect</MudText>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="6" md="3">
+                <MudPaper Class="pa-4" Elevation="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Marketplace Live View</MudText>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" Class="mt-2"
+                               StartIcon="@Icons.Material.Filled.Storefront" Href="marketplace">
+                        Open Marketplace
+                    </MudButton>
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+    }
+
+    <!-- Onboard / Edit Restaurant Form -->
+    @if (_editing is not null)
+    {
+        <MudPaper Class="pa-5 mb-5" Elevation="4" Style="border-left: 5px solid #FF6D00;">
+            <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">
+                @(_isNew ? "Onboard New Restaurant" : $"Edit Restaurant: {_editing.Name}")
+            </MudText>
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_editing.Name" Label="Restaurant Name" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_editing.Slug" Label="URL Slug (e.g. marios-pizza)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_cuisinesCsv" Label="Cuisines (comma-separated)" Placeholder="Pizza, Burgers, Kebabs" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="_editing.AddressLine1" Label="Street Address" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudTextField @bind-Value="_editing.City" Label="City / Town" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudTextField @bind-Value="_editing.Postcode" Label="UK Postcode" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="2" Class="d-flex align-center">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Success" Size="Size.Small" FullWidth="true"
+                               Disabled="_fetchingFsa" OnClick="FetchFsaAndCoordsAsync">
+                        @(_fetchingFsa ? "..." : "Verify FSA")
+                    </MudButton>
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudNumericField T="int" @bind-Value="_editing.FsaHygieneRating" Label="UK FSA Hygiene (0-5)" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" Max="5" />
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudNumericField T="decimal" @bind-Value="_editing.PlatformFeePercent" Label="Platform Fee (%)" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0m" Max="35m" Step="0.5m" Format="F2" />
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudSelect T="string" @bind-Value="_editing.SubscriptionPlan" Label="Plan" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem Value="@("free_epos")">Free EPOS (4% fee)</MudSelectItem>
+                        <MudSelectItem Value="@("pro_epos")">Pro EPOS (3% fee)</MudSelectItem>
+                        <MudSelectItem Value="@("marketplace_plus")">Marketplace+ (Featured)</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="6" sm="3">
+                    <MudNumericField T="decimal" @bind-Value="_editing.DefaultDeliveryFee" Label="Delivery Fee (£)" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0m" Step="0.50m" Format="F2" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="_editing.Tagline" Label="Tagline / Short Description" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudStack Row="true" Spacing="3">
+                        <MudSwitch T="bool" @bind-Value="_editing.IsActive" Color="Color.Success" Label="Active on Marketplace" />
+                        <MudSwitch T="bool" @bind-Value="_editing.IsFeatured" Color="Color.Warning" Label="Featured Partner" />
+                    </MudStack>
+                </MudItem>
+            </MudGrid>
+            <MudStack Row="true" Spacing="2" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="SaveRestaurantAsync">Save Restaurant</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="@(() => _editing = null)">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    <!-- Restaurants Management Table -->
+    <MudPaper Elevation="3" Class="pa-4">
+        <MudText Typo="Typo.h6" Class="mb-3 font-weight-bold">Onboarded Restaurants (@_restaurants.Count)</MudText>
+        <MudTable Items="_restaurants" Dense="true" Hover="true" Striped="true" Elevation="0">
+            <HeaderContent>
+                <MudTh>Restaurant</MudTh>
+                <MudTh>Postcode / FSA</MudTh>
+                <MudTh>Plan &amp; Fee</MudTh>
+                <MudTh>Stripe Payouts</MudTh>
+                <MudTh>Status</MudTh>
+                <MudTh Style="text-align:right;">Actions</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd>
+                    <b>@context.Name</b>
+                    <div class="mud-typography-caption mud-text-secondary">/r/@context.Slug • @string.Join(", ", context.Cuisines)</div>
+                </MudTd>
+                <MudTd>
+                    @context.Postcode
+                    <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined" Class="ml-1">FHRS @context.FsaHygieneRating/5</MudChip>
+                </MudTd>
+                <MudTd>
+                    <MudChip T="string" Size="Size.Small" Color="Color.Info">@context.SubscriptionPlan</MudChip>
+                    <span class="ml-1">@context.PlatformFeePercent.ToString("0.#")%</span>
+                </MudTd>
+                <MudTd>
+                    @if (context.StripeOnboardingComplete)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Icon="@Icons.Material.Filled.CheckCircle">Connected</MudChip>
+                    }
+                    else
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                                   OnClick="@(() => ConnectStripeAsync(context))">
+                            Connect Stripe
+                        </MudButton>
+                    }
+                </MudTd>
+                <MudTd>
+                    <MudChip T="string" Size="Size.Small" Color="@(context.IsActive ? Color.Success : Color.Error)">
+                        @(context.IsActive ? "Live" : "Suspended")
+                    </MudChip>
+                </MudTd>
+                <MudTd Style="text-align:right;">
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
+                               OnClick="@(() => SwitchToRestaurantAsync(context, $"r/{context.Slug}"))">
+                        Storefront
+                    </MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Info"
+                               OnClick="@(() => SwitchToRestaurantAsync(context, "pos"))">
+                        POS
+                    </MudButton>
+                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" OnClick="@(() => EditRestaurant(context))" />
+                    <MudIconButton Size="Size.Small" Color="Color.Warning"
+                                   Icon="@(context.IsActive ? Icons.Material.Filled.PauseCircleOutline : Icons.Material.Filled.PlayCircleOutline)"
+                                   OnClick="@(() => ToggleActiveAsync(context))" />
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private List<Restaurant> _restaurants = new();
+    private PlatformSummary? _summary;
+    private Restaurant? _editing;
+    private bool _isNew;
+    private string _cuisinesCsv = string.Empty;
+    private bool _fetchingFsa;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Settings.Features.EnablePlatformAdmin)
+        {
+            Nav.NavigateTo(Settings.DefaultLandingRoute, replace: true);
+            return;
+        }
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _restaurants = await Supabase.GetRestaurantsAsync(includeInactive: true);
+        var allOrders = await Supabase.GetAllOrdersAsync();
+        _summary = MarketplaceCalculator.CalculatePlatformSummary(_restaurants, allOrders);
+    }
+
+    private void StartNewRestaurant()
+    {
+        _isNew = true;
+        _editing = new Restaurant { IsActive = true, PlatformFeePercent = 3.00m, SubscriptionPlan = "pro_epos" };
+        _cuisinesCsv = "Pizza, Burgers";
+    }
+
+    private void EditRestaurant(Restaurant rest)
+    {
+        _isNew = false;
+        _editing = new Restaurant
+        {
+            Id = rest.Id,
+            Slug = rest.Slug,
+            Name = rest.Name,
+            Tagline = rest.Tagline,
+            Cuisines = rest.Cuisines.ToList(),
+            AddressLine1 = rest.AddressLine1,
+            City = rest.City,
+            Postcode = rest.Postcode,
+            Latitude = rest.Latitude,
+            Longitude = rest.Longitude,
+            Phone = rest.Phone,
+            BannerGradient = rest.BannerGradient,
+            Rating = rest.Rating,
+            ReviewCount = rest.ReviewCount,
+            FsaHygieneRating = rest.FsaHygieneRating,
+            DefaultDeliveryFee = rest.DefaultDeliveryFee,
+            FreeDeliveryOver = rest.FreeDeliveryOver,
+            MinimumDeliveryOrder = rest.MinimumDeliveryOrder,
+            MaxDeliveryMiles = rest.MaxDeliveryMiles,
+            EstimatedDeliveryMinutes = rest.EstimatedDeliveryMinutes,
+            BusyMode = rest.BusyMode,
+            BusyExtraMinutes = rest.BusyExtraMinutes,
+            StripeAccountId = rest.StripeAccountId,
+            StripeOnboardingComplete = rest.StripeOnboardingComplete,
+            PlatformFeePercent = rest.PlatformFeePercent,
+            SubscriptionPlan = rest.SubscriptionPlan,
+            IsActive = rest.IsActive,
+            IsFeatured = rest.IsFeatured
+        };
+        _cuisinesCsv = string.Join(", ", rest.Cuisines);
+    }
+
+    private async Task FetchFsaAndCoordsAsync()
+    {
+        if (_editing is null) return;
+        _fetchingFsa = true;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_editing.Postcode))
+            {
+                var geo = await MarketplaceApi.GeocodePostcodeAsync(_editing.Postcode);
+                if (geo.Found)
+                {
+                    _editing.Postcode = geo.NormalizedPostcode;
+                    _editing.Latitude = geo.Latitude;
+                    _editing.Longitude = geo.Longitude;
+                    if (string.IsNullOrWhiteSpace(_editing.City)) _editing.City = geo.Town;
+                }
+            }
+
+            var fsa = await MarketplaceApi.LookupFsaHygieneRatingAsync(_editing.Name, _editing.Postcode);
+            if (fsa.Found)
+            {
+                _editing.FsaHygieneRating = fsa.Rating;
+                Snackbar.Add(fsa.Message ?? $"UK FSA Rating: {fsa.Rating}/5", Severity.Success);
+            }
+            else
+            {
+                Snackbar.Add(fsa.Message ?? "No exact FSA match found.", Severity.Info);
+            }
+        }
+        finally
+        {
+            _fetchingFsa = false;
+        }
+    }
+
+    private async Task SaveRestaurantAsync()
+    {
+        if (_editing is null || string.IsNullOrWhiteSpace(_editing.Name))
+        {
+            Snackbar.Add("Restaurant name is required.", Severity.Warning);
+            return;
+        }
+
+        _editing.Cuisines = _cuisinesCsv
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+
+        await Supabase.SaveRestaurantAsync(_editing);
+        _editing = null;
+        await ReloadAsync();
+        Snackbar.Add("Restaurant saved!", Severity.Success);
+    }
+
+    private async Task ToggleActiveAsync(Restaurant rest)
+    {
+        rest.IsActive = !rest.IsActive;
+        await Supabase.SaveRestaurantAsync(rest);
+        await ReloadAsync();
+        Snackbar.Add($"{rest.Name} is now {(rest.IsActive ? "Live" : "Suspended")}.", Severity.Info);
+    }
+
+    private async Task ConnectStripeAsync(Restaurant rest)
+    {
+        var returnUrl = $"{Nav.BaseUri.TrimEnd('/')}/platform";
+        var res = await MarketplaceApi.StartStripeConnectOnboardingAsync(rest.Id, rest.Name, returnUrl);
+        if (res.Ok)
+        {
+            rest.StripeAccountId = res.AccountId;
+            rest.StripeOnboardingComplete = res.IsDemo;
+            await Supabase.SaveRestaurantAsync(rest);
+            await ReloadAsync();
+
+            if (!string.IsNullOrWhiteSpace(res.OnboardingUrl))
+            {
+                Nav.NavigateTo(res.OnboardingUrl, forceLoad: true);
+                return;
+            }
+            Snackbar.Add(res.Message ?? "Stripe Connect linked!", Severity.Success);
+        }
+        else
+        {
+            Snackbar.Add(res.Message ?? "Stripe Connect failed.", Severity.Error);
+        }
+    }
+
+    private async Task SwitchToRestaurantAsync(Restaurant rest, string targetRoute)
+    {
+        await Supabase.SetActiveRestaurantAsync(rest.Id);
+        Nav.NavigateTo(targetRoute);
+    }
+}

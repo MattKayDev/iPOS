@@ -1,0 +1,10 @@
+{
+  "name": "iPOS v2 Takeaway",
+  "short_name": "iPOS v2",
+  "start_url": "/iposv2/marketplace",
+  "display": "standalone",
+  "background_color": "#121212",
+  "theme_color": "#E65100",
+  "description": "Direct-to-consumer takeaway ordering, POS terminal, and Kitchen Display System",
+  "icons": []
+}

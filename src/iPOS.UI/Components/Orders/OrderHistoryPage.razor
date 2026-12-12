@@ -1,0 +1,473 @@
+@page "/orders"
+@attribute [Authorize(Roles = "cashier,kitchen,admin,super_admin")]
+@implements IDisposable
+@inject SupabaseService Supabase
+@inject AppSettings Settings
+@inject ISnackbar Snackbar
+
+<PageTitle>Order Lookup &amp; Refunds — @Settings.Store.StoreName</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Wrap="Wrap.Wrap" Class="mb-4" Spacing="2">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.ReceiptLong" Color="Color.Primary" Size="Size.Large" />
+            <MudText Typo="Typo.h4" Class="font-weight-bold">Order Lookup &amp; Refunds</MudText>
+            <MudChip T="string" Color="Color.Info" Size="Size.Small">@_allOrders.Count Total Orders</MudChip>
+        </MudStack>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadOrdersAsync">
+            Refresh
+        </MudButton>
+    </MudStack>
+
+    <MudGrid Spacing="3">
+        <!-- LEFT PANE: Search & Order List -->
+        <MudItem xs="12" md="5">
+            <MudPaper Class="pa-4" Elevation="3">
+                <MudTextField Value="_searchQuery" ValueChanged="@((string v) => OnSearchChanged(v))" Immediate="true"
+                              Label="Search Order #, Phone, Name, or Postcode"
+                              Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                              Clearable="true" Class="mb-3" />
+
+                <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" Class="mb-3">
+                    @foreach (var f in new[] { "All", "Active", "Completed", "Refunded / Cancelled" })
+                    {
+                        <MudChip T="string" Size="Size.Small"
+                                 Color="@(_filter == f ? Color.Primary : Color.Default)"
+                                 Variant="@(_filter == f ? Variant.Filled : Variant.Outlined)"
+                                 OnClick="@(() => OnFilterChanged(f))">
+                            @f
+                        </MudChip>
+                    }
+                </MudStack>
+
+                <div style="max-height: 65vh; overflow-y: auto;">
+                    @if (!FilteredOrders.Any())
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="py-6 text-center">
+                            No orders match your search.
+                        </MudText>
+                    }
+                    else
+                    {
+                        <MudStack Spacing="2">
+                            @foreach (var ord in FilteredOrders)
+                            {
+                                var isSelected = _selectedOrder?.Id == ord.Id;
+                                <MudPaper Outlined="true" Class="pa-3"
+                                          Style="@(isSelected ? "border: 2px solid #FF6D00; cursor: pointer;" : "cursor: pointer;")"
+                                          @onclick="@(() => SelectOrder(ord))">
+                                    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                                        <div>
+                                            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">
+                                                #@ord.OrderNumber — @Settings.Store.CurrencySymbol@ord.NetTotal.ToString("0.00")
+                                                @if (ord.RefundedAmount > 0)
+                                                {
+                                                    <span class="mud-typography-caption mud-error-text ml-1">
+                                                        (Refunded @Settings.Store.CurrencySymbol@ord.RefundedAmount.ToString("0.00"))
+                                                    </span>
+                                                }
+                                            </MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                @ord.CreatedAt.ToLocalTime().ToString("dd MMM HH:mm")
+                                                • @(string.IsNullOrWhiteSpace(ord.CustomerName) ? "Customer" : ord.CustomerName)
+                                                @if (!string.IsNullOrWhiteSpace(ord.CustomerPhone))
+                                                {
+                                                    <span> • @ord.CustomerPhone</span>
+                                                }
+                                            </MudText>
+                                        </div>
+                                        <MudStack AlignItems="AlignItems.End" Spacing="0">
+                                            @if (ord.PaymentStatus == PaymentStatus.Refunded && ord.Status != OrderStatus.Cancelled)
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="Color.Error">Refunded</MudChip>
+                                            }
+                                            else
+                                            {
+                                                <MudChip T="string" Size="Size.Small" Color="@StatusColor(ord.Status)">
+                                                    @ord.Status.ToDisplayLabel()
+                                                </MudChip>
+                                            }
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@ord.FulfillmentType</MudText>
+                                        </MudStack>
+                                    </MudStack>
+                                </MudPaper>
+                            }
+                        </MudStack>
+                    }
+                </div>
+            </MudPaper>
+        </MudItem>
+
+        <!-- RIGHT PANE: Full Order Inspection & Partial/Full Refund Controls -->
+        <MudItem xs="12" md="7">
+            @if (_selectedOrder is null)
+            {
+                <MudPaper Class="pa-10 text-center" Elevation="2">
+                    <MudIcon Icon="@Icons.Material.Filled.ManageSearch" Size="Size.Large" Color="Color.Secondary" />
+                    <MudText Typo="Typo.h6" Class="mt-2">Select an order on the left to inspect details or issue a refund.</MudText>
+                </MudPaper>
+            }
+            else
+            {
+                <MudPaper Class="pa-5" Elevation="4">
+                    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Start" Class="mb-3">
+                        <div>
+                            <MudText Typo="Typo.h5" Class="font-weight-bold">Order #@_selectedOrder.OrderNumber</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                Placed @_selectedOrder.CreatedAt.ToLocalTime().ToString("ddd dd MMM yyyy, HH:mm")
+                                • @_selectedOrder.Source.ToDbValue().Replace("_", " ")
+                                • @_selectedOrder.FulfillmentType
+                            </MudText>
+                        </div>
+                        <MudStack Row="true" Spacing="1">
+                            <MudChip T="string" Size="Size.Small" Color="@StatusColor(_selectedOrder.Status)">
+                                @_selectedOrder.Status.ToDisplayLabel()
+                            </MudChip>
+                            <MudChip T="string" Size="Size.Small" Color="@PaymentColor(_selectedOrder.PaymentStatus)">
+                                @_selectedOrder.PaymentStatus
+                            </MudChip>
+                        </MudStack>
+                    </MudStack>
+
+                    <!-- Customer & Delivery Details (great for phone verification) -->
+                    <MudPaper Outlined="true" Class="pa-3 mb-4">
+                        <MudGrid Spacing="2">
+                            <MudItem xs="12" sm="6">
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">Customer</MudText>
+                                <MudText Typo="Typo.body1"><b>@(_selectedOrder.CustomerName ?? "Walk-in / Guest")</b></MudText>
+                                <MudText Typo="Typo.body2">@(_selectedOrder.CustomerPhone ?? "No phone recorded")</MudText>
+                            </MudItem>
+                            <MudItem xs="12" sm="6">
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">Delivery / Fulfillment</MudText>
+                                @if (_selectedOrder.FulfillmentType == FulfillmentType.Delivery)
+                                {
+                                    <MudText Typo="Typo.body2">@(_selectedOrder.DeliveryAddress ?? "—")</MudText>
+                                    <MudText Typo="Typo.body2"><b>@(_selectedOrder.DeliveryPostcode ?? "")</b></MudText>
+                                }
+                                else
+                                {
+                                    <MudText Typo="Typo.body2">In-Store Collection</MudText>
+                                }
+                            </MudItem>
+                            @if (!string.IsNullOrWhiteSpace(_selectedOrder.Notes))
+                            {
+                                <MudItem xs="12">
+                                    <MudAlert Severity="Severity.Info" Dense="true">Notes: @_selectedOrder.Notes</MudAlert>
+                                </MudItem>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(_selectedOrder.RefundReason))
+                            {
+                                <MudItem xs="12">
+                                    <MudAlert Severity="Severity.Warning" Dense="true">Refund Reason: @_selectedOrder.RefundReason</MudAlert>
+                                </MudItem>
+                            }
+                        </MudGrid>
+                    </MudPaper>
+
+                    <!-- Line Items with Partial Refund Selection (Cashier & Admin only) -->
+                    @{
+                        var canRefundThisOrder = _selectedOrder.PaymentStatus != PaymentStatus.Refunded && _selectedOrder.Status != OrderStatus.Cancelled;
+                    }
+                    <MudText Typo="Typo.subtitle1" Class="font-weight-bold mb-2">
+                        Items Purchased
+                        <AuthorizeView Roles="cashier,admin,super_admin">
+                            <Authorized>
+                                @if (canRefundThisOrder)
+                                {
+                                    <span class="mud-typography-caption mud-text-secondary ml-1">(tick specific items for a partial refund)</span>
+                                }
+                            </Authorized>
+                        </AuthorizeView>
+                    </MudText>
+                    <MudStack Spacing="1" Class="mb-4">
+                        @foreach (var item in _selectedOrder.Items)
+                        {
+                            var isChecked = _selectedRefundItemIds.Contains(item.Id);
+                            <MudPaper Outlined="true" Class="pa-2">
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                        @if (item.IsRefunded)
+                                        {
+                                            <MudIcon Icon="@Icons.Material.Filled.MoneyOff" Color="Color.Error" Size="Size.Small" Class="mx-2" />
+                                        }
+                                        else if (canRefundThisOrder)
+                                        {
+                                            <AuthorizeView Roles="cashier,admin,super_admin">
+                                                <Authorized>
+                                                    <MudCheckBox T="bool" Value="isChecked" Color="Color.Error" Dense="true"
+                                                                 ValueChanged="@(v => ToggleItemRefundSelection(item.Id, v))" />
+                                                </Authorized>
+                                            </AuthorizeView>
+                                        }
+                                        <div>
+                                            <MudText Typo="Typo.body1" Style="@(item.IsRefunded ? "text-decoration: line-through; opacity: 0.65;" : "")">
+                                                <b>@item.Quantity x</b> @item.ItemNameSnapshot
+                                                @if (item.IsRefunded)
+                                                {
+                                                    <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" Class="ml-1">Refunded</MudChip>
+                                                }
+                                            </MudText>
+                                            @if (item.SelectedModifiers.Count > 0)
+                                            {
+                                                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                    + @string.Join(", ", item.SelectedModifiers.Select(m => m.OptionName))
+                                                </MudText>
+                                            }
+                                        </div>
+                                    </MudStack>
+                                    <MudText Typo="Typo.body1" Class="font-weight-bold">
+                                        @Settings.Store.CurrencySymbol@item.LineTotal.ToString("0.00")
+                                    </MudText>
+                                </MudStack>
+                            </MudPaper>
+                        }
+
+                        @if (_selectedOrder.DeliveryFee > 0)
+                        {
+                            if (_selectedOrder.DeliveryFeeRefunded)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined">
+                                    Delivery Fee Refunded (@Settings.Store.CurrencySymbol@_selectedOrder.DeliveryFee.ToString("0.00"))
+                                </MudChip>
+                            }
+                            else if (canRefundThisOrder)
+                            {
+                                <AuthorizeView Roles="cashier,admin,super_admin">
+                                    <Authorized>
+                                        <MudCheckBox T="bool" @bind-Value="_refundDeliveryFee" Color="Color.Error" Dense="true"
+                                                     Label="@($"Include Delivery Fee in Refund ({Settings.Store.CurrencySymbol}{_selectedOrder.DeliveryFee:0.00})")" />
+                                    </Authorized>
+                                </AuthorizeView>
+                            }
+                        }
+                    </MudStack>
+
+                    <!-- Financial Summary -->
+                    <MudPaper Outlined="true" Class="pa-3 mb-4">
+                        <MudStack Spacing="1">
+                            <MudStack Row="true" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.body2">Subtotal</MudText>
+                                <MudText Typo="Typo.body2">@Settings.Store.CurrencySymbol@_selectedOrder.Subtotal.ToString("0.00")</MudText>
+                            </MudStack>
+                            @if (_selectedOrder.DeliveryFee > 0)
+                            {
+                                <MudStack Row="true" Justify="Justify.SpaceBetween">
+                                    <MudText Typo="Typo.body2">Delivery Fee</MudText>
+                                    <MudText Typo="Typo.body2">@Settings.Store.CurrencySymbol@_selectedOrder.DeliveryFee.ToString("0.00")</MudText>
+                                </MudStack>
+                            }
+                            @if (_selectedOrder.DiscountAmount > 0)
+                            {
+                                <MudStack Row="true" Justify="Justify.SpaceBetween">
+                                    <MudText Typo="Typo.body2" Color="Color.Success">Discount (@_selectedOrder.PromoCode)</MudText>
+                                    <MudText Typo="Typo.body2" Color="Color.Success">-@Settings.Store.CurrencySymbol@_selectedOrder.DiscountAmount.ToString("0.00")</MudText>
+                                </MudStack>
+                            }
+                            <MudStack Row="true" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.body1">Original Total (@_selectedOrder.PaymentMethod)</MudText>
+                                <MudText Typo="Typo.body1">@Settings.Store.CurrencySymbol@_selectedOrder.Total.ToString("0.00")</MudText>
+                            </MudStack>
+                            @if (_selectedOrder.RefundedAmount > 0)
+                            {
+                                <MudStack Row="true" Justify="Justify.SpaceBetween">
+                                    <MudText Typo="Typo.body1" Color="Color.Error">Refunded</MudText>
+                                    <MudText Typo="Typo.body1" Color="Color.Error">-@Settings.Store.CurrencySymbol@_selectedOrder.RefundedAmount.ToString("0.00")</MudText>
+                                </MudStack>
+                            }
+                            <MudDivider />
+                            <MudStack Row="true" Justify="Justify.SpaceBetween">
+                                <MudText Typo="Typo.h6" Class="font-weight-bold">Net Paid</MudText>
+                                <MudText Typo="Typo.h6" Color="Color.Primary" Class="font-weight-bold">
+                                    @Settings.Store.CurrencySymbol@_selectedOrder.NetTotal.ToString("0.00")
+                                </MudText>
+                            </MudStack>
+                        </MudStack>
+                    </MudPaper>
+
+                    <!-- Refund Actions (Cashier & Admin) -->
+                    <AuthorizeView Roles="cashier,admin,super_admin">
+                        <Authorized>
+                            @if (_selectedOrder.PaymentStatus != PaymentStatus.Refunded && _selectedOrder.Status != OrderStatus.Cancelled)
+                            {
+                                <MudTextField @bind-Value="_refundReason" Label="Refund Reason (optional)"
+                                              Placeholder="e.g. Missing item, wrong topping, late delivery"
+                                              Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+
+                                <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap">
+                                    <MudButton Variant="Variant.Filled" Color="Color.Warning"
+                                               StartIcon="@Icons.Material.Filled.CurrencyPound"
+                                               Disabled="@(PendingPartialRefundAmount <= 0m)"
+                                               OnClick="ProcessPartialRefundAsync">
+                                        Partial Refund Selected (@Settings.Store.CurrencySymbol@PendingPartialRefundAmount.ToString("0.00"))
+                                    </MudButton>
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Error"
+                                               StartIcon="@Icons.Material.Filled.Cancel"
+                                               OnClick="ProcessFullRefundAsync">
+                                        Full Refund &amp; Cancel Order
+                                    </MudButton>
+                                </MudStack>
+                            }
+                        </Authorized>
+                    </AuthorizeView>
+                </MudPaper>
+            }
+        </MudItem>
+    </MudGrid>
+</MudContainer>
+
+@code {
+    private List<Order> _allOrders = new();
+    private Order? _selectedOrder;
+    private string _searchQuery = string.Empty;
+    private string _filter = "All";
+
+    private readonly HashSet<Guid> _selectedRefundItemIds = new();
+    private bool _refundDeliveryFee;
+    private string _refundReason = string.Empty;
+
+    private IEnumerable<Order> FilteredOrders => _allOrders.Where(o =>
+    {
+        var matchesFilter = _filter switch
+        {
+            "Active" => o.Status is not OrderStatus.Completed and not OrderStatus.Cancelled && o.PaymentStatus != PaymentStatus.Refunded,
+            "Completed" => o.Status == OrderStatus.Completed && o.PaymentStatus != PaymentStatus.Refunded,
+            "Refunded / Cancelled" => o.Status == OrderStatus.Cancelled || o.RefundedAmount > 0 || o.PaymentStatus == PaymentStatus.Refunded,
+            _ => true
+        };
+        if (!matchesFilter) return false;
+
+        if (string.IsNullOrWhiteSpace(_searchQuery)) return true;
+        var q = _searchQuery.Trim().TrimStart('#');
+        var qCompact = q.Replace(" ", "");
+        return o.OrderNumber.ToString().Contains(q, StringComparison.OrdinalIgnoreCase)
+            || (o.CustomerName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (o.CustomerPhone?.Replace(" ", "").Contains(qCompact, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (o.DeliveryPostcode?.Replace(" ", "").Contains(qCompact, StringComparison.OrdinalIgnoreCase) ?? false);
+    });
+
+    private decimal PendingPartialRefundAmount
+    {
+        get
+        {
+            if (_selectedOrder is null) return 0m;
+            var itemsSum = _selectedOrder.Items
+                .Where(i => !i.IsRefunded && _selectedRefundItemIds.Contains(i.Id))
+                .Sum(i => i.LineTotal);
+            var delSum = _refundDeliveryFee && !_selectedOrder.DeliveryFeeRefunded ? _selectedOrder.DeliveryFee : 0m;
+            var maxRemaining = Math.Max(0m, _selectedOrder.Total - _selectedOrder.RefundedAmount);
+            return Math.Min(maxRemaining, PricingCalculator.RoundCurrency(itemsSum + delSum));
+        }
+    }
+
+    private void OnSearchChanged(string value)
+    {
+        _searchQuery = value ?? string.Empty;
+        SyncSelectionToFilter();
+    }
+
+    private void OnFilterChanged(string filter)
+    {
+        _filter = filter;
+        SyncSelectionToFilter();
+    }
+
+    private void SyncSelectionToFilter()
+    {
+        var visible = FilteredOrders.ToList();
+        if (_selectedOrder is null || visible.All(o => o.Id != _selectedOrder.Id))
+        {
+            SelectOrder(visible.FirstOrDefault());
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Supabase.OnOrdersChanged += HandleOrdersChanged;
+        await LoadOrdersAsync();
+    }
+
+    private void HandleOrdersChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadOrdersAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Supabase.OnOrdersChanged -= HandleOrdersChanged;
+
+    private async Task LoadOrdersAsync()
+    {
+        _allOrders = await Supabase.GetAllOrdersAsync();
+        if (_selectedOrder is not null)
+        {
+            _selectedOrder = _allOrders.FirstOrDefault(o => o.Id == _selectedOrder.Id);
+        }
+        else
+        {
+            _selectedOrder = _allOrders.FirstOrDefault();
+        }
+    }
+
+    private void SelectOrder(Order? order)
+    {
+        _selectedOrder = order;
+        _selectedRefundItemIds.Clear();
+        _refundDeliveryFee = false;
+        _refundReason = string.Empty;
+    }
+
+    private void ToggleItemRefundSelection(Guid itemId, bool selected)
+    {
+        if (selected) _selectedRefundItemIds.Add(itemId);
+        else _selectedRefundItemIds.Remove(itemId);
+    }
+
+    private async Task ProcessPartialRefundAsync()
+    {
+        if (_selectedOrder is null || PendingPartialRefundAmount <= 0m) return;
+        var amount = PendingPartialRefundAmount;
+        var updated = await Supabase.RefundOrderItemsAsync(
+            _selectedOrder.Id,
+            _selectedRefundItemIds,
+            _refundDeliveryFee,
+            _refundReason);
+
+        _selectedRefundItemIds.Clear();
+        _refundDeliveryFee = false;
+        _refundReason = string.Empty;
+        await LoadOrdersAsync();
+        if (updated is not null) _selectedOrder = updated;
+        Snackbar.Add($"Refunded {Settings.Store.CurrencySymbol}{amount:0.00} on Order #{_selectedOrder?.OrderNumber}.", Severity.Success);
+    }
+
+    private async Task ProcessFullRefundAsync()
+    {
+        if (_selectedOrder is null) return;
+        var num = _selectedOrder.OrderNumber;
+        await Supabase.CancelOrderAsync(_selectedOrder.Id, _refundReason);
+        _selectedRefundItemIds.Clear();
+        _refundDeliveryFee = false;
+        _refundReason = string.Empty;
+        await LoadOrdersAsync();
+        Snackbar.Add($"Order #{num} fully refunded & cancelled.", Severity.Info);
+    }
+
+    private static Color StatusColor(OrderStatus status) => status switch
+    {
+        OrderStatus.Pending => Color.Warning,
+        OrderStatus.Preparing => Color.Info,
+        OrderStatus.Ready => Color.Success,
+        OrderStatus.OutForDelivery => Color.Primary,
+        OrderStatus.Completed => Color.Success,
+        OrderStatus.Cancelled => Color.Error,
+        _ => Color.Default
+    };
+
+    private static Color PaymentColor(PaymentStatus status) => status switch
+    {
+        PaymentStatus.Paid => Color.Success,
+        PaymentStatus.PartiallyRefunded => Color.Warning,
+        PaymentStatus.Refunded => Color.Error,
+        _ => Color.Default
+    };
+}

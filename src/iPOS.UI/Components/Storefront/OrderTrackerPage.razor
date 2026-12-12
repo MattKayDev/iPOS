@@ -1,0 +1,144 @@
+@page "/order/track/{OrderId:guid}"
+@implements IDisposable
+@inject SupabaseService Supabase
+@inject AppSettings Settings
+
+<PageTitle>Track Order — @Settings.Store.StoreName</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Medium" Class="py-6">
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (_order is null)
+    {
+        <MudAlert Severity="Severity.Warning">
+            We couldn't find that order. Please check your order link.
+        </MudAlert>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="order" Class="mt-4">
+            Back to Menu
+        </MudButton>
+    }
+    else
+    {
+        <MudPaper Class="pa-6" Elevation="4">
+            <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+                <div>
+                    <MudText Typo="Typo.h4" Class="font-weight-bold">Order #@_order.OrderNumber</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        Placed at @_order.CreatedAt.ToLocalTime().ToString("HH:mm") • @_order.FulfillmentType
+                    </MudText>
+                </div>
+                <MudChip T="string" Color="@StatusColor(_order.Status)" Variant="Variant.Filled" Size="Size.Large">
+                    @_order.Status.ToDisplayLabel()
+                </MudChip>
+            </MudStack>
+
+            <!-- Live Progress Stepper -->
+            <MudTimeline TimelineOrientation="TimelineOrientation.Horizontal" TimelinePosition="TimelinePosition.Bottom" Class="my-6">
+                @foreach (var step in TrackerSteps)
+                {
+                    var reached = IsStepReached(_order.Status, step.Status);
+                    <MudTimelineItem Color="@(reached ? Color.Success : Color.Default)" Variant="Variant.Filled">
+                        <ItemContent>
+                            <MudText Typo="Typo.caption" Align="Align.Center" Class="@(reached ? "font-weight-bold" : "")">
+                                @step.Label
+                            </MudText>
+                        </ItemContent>
+                    </MudTimelineItem>
+                }
+            </MudTimeline>
+
+            <MudDivider Class="my-4" />
+
+            <MudText Typo="Typo.h6" Class="mb-2">Order Summary</MudText>
+            @foreach (var item in _order.Items)
+            {
+                <MudStack Row="true" Justify="Justify.SpaceBetween" Class="py-1">
+                    <div>
+                        <MudText Typo="Typo.body1"><b>@item.Quantity x</b> @item.ItemNameSnapshot</MudText>
+                        @if (item.SelectedModifiers.Count > 0)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                @string.Join(", ", item.SelectedModifiers.Select(m => m.OptionName))
+                            </MudText>
+                        }
+                    </div>
+                    <MudText Typo="Typo.body1">@Settings.Store.CurrencySymbol@item.LineTotal.ToString("0.00")</MudText>
+                </MudStack>
+            }
+
+            <MudDivider Class="my-3" />
+            <MudStack Row="true" Justify="Justify.SpaceBetween">
+                <MudText Typo="Typo.h6">Total Paid</MudText>
+                <MudText Typo="Typo.h6" Color="Color.Primary" Class="font-weight-bold">
+                    @Settings.Store.CurrencySymbol@_order.Total.ToString("0.00")
+                </MudText>
+            </MudStack>
+
+            <MudStack Row="true" Spacing="2" Class="mt-6">
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="order">Order Again</MudButton>
+                <AuthorizeView Roles="kitchen,cashier,admin">
+                    <Authorized>
+                        <MudButton Variant="Variant.Text" Color="Color.Info" Href="kds">View on Kitchen Display (KDS)</MudButton>
+                    </Authorized>
+                </AuthorizeView>
+            </MudStack>
+        </MudPaper>
+    }
+</MudContainer>
+
+@code {
+    [Parameter] public Guid OrderId { get; set; }
+
+    private Order? _order;
+    private bool _loading = true;
+
+    private IReadOnlyList<(OrderStatus Status, string Label)> TrackerSteps =>
+        _order?.FulfillmentType == FulfillmentType.Delivery
+            ? [
+                (OrderStatus.Pending, "Received"),
+                (OrderStatus.Preparing, "Preparing"),
+                (OrderStatus.Ready, "Ready"),
+                (OrderStatus.OutForDelivery, "On the Way"),
+                (OrderStatus.Completed, "Delivered")
+              ]
+            : [
+                (OrderStatus.Pending, "Received"),
+                (OrderStatus.Preparing, "Preparing"),
+                (OrderStatus.Ready, "Ready to Collect"),
+                (OrderStatus.Completed, "Collected")
+              ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Supabase.OnOrderUpserted += HandleOrderUpdated;
+        await Supabase.SubscribeToOrdersRealtimeAsync();
+        _order = await Supabase.GetOrderByIdAsync(OrderId);
+        _loading = false;
+    }
+
+    private void HandleOrderUpdated(Order updated)
+    {
+        if (updated.Id == OrderId)
+        {
+            _order = updated;
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private static bool IsStepReached(OrderStatus current, OrderStatus step) => (int)current >= (int)step && current != OrderStatus.Cancelled;
+
+    private static Color StatusColor(OrderStatus status) => status switch
+    {
+        OrderStatus.Pending => Color.Warning,
+        OrderStatus.Preparing => Color.Info,
+        OrderStatus.Ready => Color.Success,
+        OrderStatus.OutForDelivery => Color.Primary,
+        OrderStatus.Completed => Color.Success,
+        OrderStatus.Cancelled => Color.Error,
+        _ => Color.Default
+    };
+
+    public void Dispose() => Supabase.OnOrderUpserted -= HandleOrderUpdated;
+}

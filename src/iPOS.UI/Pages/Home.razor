@@ -1,0 +1,142 @@
+@page "/"
+@inject AppSettings Settings
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Nav
+
+<PageTitle>@Settings.Store.StoreName — iPOS v2</PageTitle>
+
+<AuthorizeView Roles="cashier,kitchen,admin,super_admin">
+    <Authorized>
+        <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
+            <MudStack Spacing="2" Class="mb-8 text-center">
+                <MudText Typo="Typo.h3" Class="font-weight-bold">@Settings.Store.StoreName</MudText>
+                <MudText Typo="Typo.subtitle1" Color="Color.Secondary">
+                    Staff Workspace — Showing tools for your role
+                </MudText>
+            </MudStack>
+
+            <MudGrid Spacing="4">
+                <AuthorizeView Roles="cashier,admin,super_admin" Context="storeCtx">
+                    <Authorized>
+                        @if (Settings.Features.EnableOnlineStorefront)
+                        {
+                            <MudItem xs="12" md="4">
+                                <MudCard Elevation="4" Class="pa-4" Style="height:100%;">
+                                    <MudCardContent>
+                                        <MudIcon Icon="@Icons.Material.Filled.Storefront" Color="Color.Primary" Size="Size.Large" />
+                                        <MudText Typo="Typo.h5" Class="mt-3 mb-2">Customer Storefront</MudText>
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                            Direct-to-consumer PWA menu, UK postcode delivery quotes, promo codes, and live tracking.
+                                        </MudText>
+                                    </MudCardContent>
+                                    <MudCardActions>
+                                        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Href="order">
+                                            Open Storefront (/order)
+                                        </MudButton>
+                                    </MudCardActions>
+                                </MudCard>
+                            </MudItem>
+                        }
+
+                        @if (Settings.Features.EnablePos)
+                        {
+                            <MudItem xs="12" md="4">
+                                <MudCard Elevation="4" Class="pa-4" Style="height:100%;">
+                                    <MudCardContent>
+                                        <MudIcon Icon="@Icons.Material.Filled.PointOfSale" Color="Color.Info" Size="Size.Large" />
+                                        <MudText Typo="Typo.h5" Class="mt-3 mb-2">In-Store POS Terminal</MudText>
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                            Split-screen till for walk-in &amp; phone orders, postcode street lookup, and cash change calculator.
+                                        </MudText>
+                                    </MudCardContent>
+                                    <MudCardActions>
+                                        <MudButton Variant="Variant.Filled" Color="Color.Info" FullWidth="true" Href="pos">
+                                            Open POS Terminal (/pos)
+                                        </MudButton>
+                                    </MudCardActions>
+                                </MudCard>
+                            </MudItem>
+                        }
+                    </Authorized>
+                </AuthorizeView>
+
+                @if (Settings.Features.EnableKds)
+                {
+                    <MudItem xs="12" md="4">
+                        <MudCard Elevation="4" Class="pa-4" Style="height:100%;">
+                            <MudCardContent>
+                                <MudIcon Icon="@Icons.Material.Filled.Kitchen" Color="Color.Success" Size="Size.Large" />
+                                <MudText Typo="Typo.h5" Class="mt-3 mb-2">Kitchen Display (KDS)</MudText>
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                    Real-time ticket board with status filters, Busy Mode throttling, Undo, and chime alerts.
+                                </MudText>
+                            </MudCardContent>
+                            <MudCardActions>
+                                <MudButton Variant="Variant.Filled" Color="Color.Success" FullWidth="true" Href="kds">
+                                    Open KDS (/kds)
+                                </MudButton>
+                            </MudCardActions>
+                        </MudCard>
+                    </MudItem>
+                }
+
+                <MudItem xs="12" md="4">
+                    <MudCard Elevation="4" Class="pa-4" Style="height:100%;">
+                        <MudCardContent>
+                            <MudIcon Icon="@Icons.Material.Filled.ReceiptLong" Color="Color.Warning" Size="Size.Large" />
+                            <MudText Typo="Typo.h5" Class="mt-3 mb-2">Order Lookup &amp; Refunds</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                Search past orders over the phone by Order #, Phone, or Name and issue partial item or full refunds.
+                            </MudText>
+                        </MudCardContent>
+                        <MudCardActions>
+                            <MudButton Variant="Variant.Filled" Color="Color.Warning" FullWidth="true" Href="orders">
+                                Open Orders (/orders)
+                            </MudButton>
+                        </MudCardActions>
+                    </MudCard>
+                </MudItem>
+
+                <AuthorizeView Roles="admin,super_admin" Context="adminCtx">
+                    <Authorized>
+                        <MudItem xs="12" md="4">
+                            <MudCard Elevation="4" Class="pa-4" Style="height:100%;">
+                                <MudCardContent>
+                                    <MudIcon Icon="@Icons.Material.Filled.AdminPanelSettings" Color="Color.Error" Size="Size.Large" />
+                                    <MudText Typo="Typo.h5" Class="mt-3 mb-2">Admin Control Panel</MudText>
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                        Edit store &amp; delivery settings, menu items, promo codes, opening hours, and Z-Reports.
+                                    </MudText>
+                                </MudCardContent>
+                                <MudCardActions>
+                                    <MudButton Variant="Variant.Filled" Color="Color.Error" FullWidth="true" Href="admin">
+                                        Open Admin (/admin)
+                                    </MudButton>
+                                </MudCardActions>
+                            </MudCard>
+                        </MudItem>
+                    </Authorized>
+                </AuthorizeView>
+            </MudGrid>
+        </MudContainer>
+    </Authorized>
+</AuthorizeView>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        if (Settings.IsOfflineKiosk)
+        {
+            Nav.NavigateTo(Settings.DefaultLandingRoute, replace: true);
+            return;
+        }
+
+        var state = await AuthState.GetAuthenticationStateAsync();
+        var user = state.User;
+        var isStaff = user.IsInRole("super_admin") || user.IsInRole("admin") || user.IsInRole("cashier") || user.IsInRole("kitchen");
+        if (!isStaff)
+        {
+            Nav.NavigateTo(Settings.DefaultLandingRoute, replace: true);
+        }
+    }
+}

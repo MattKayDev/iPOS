@@ -1,0 +1,365 @@
+@page "/kiosk"
+@implements IDisposable
+@inject SupabaseService Supabase
+@inject AppSettings Settings
+@inject IPrinterSetupService PrinterSetup
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+
+<PageTitle>Self-Order Kiosk — @Settings.Store.StoreName</PageTitle>
+
+@if (_showAttractScreen)
+{
+    <!-- FULL-SCREEN IDLE ATTRACT SCREEN -->
+    <MudContainer MaxWidth="MaxWidth.Medium" Class="d-flex flex-column align-center justify-center" Style="min-height: 82vh;" @onclick="StartSession">
+        <MudPaper Elevation="8" Class="pa-10 text-center storefront-hero" Style="width: 100%; cursor: pointer;">
+            <MudIcon Icon="@Icons.Material.Filled.Fastfood" Style="font-size: 4.5rem;" Class="mb-3" />
+            <MudText Typo="Typo.h2" Class="font-weight-bold mb-2">@Settings.Store.StoreName</MudText>
+            <MudText Typo="Typo.h5" Class="mb-6" Style="opacity: 0.92;">
+                @(!string.IsNullOrWhiteSpace(_tableNumber) ? $"Table #{_tableNumber} — Order & Pay Here" : "Skip the Queue — Tap to Order")
+            </MudText>
+            <MudStack Row="true" Justify="Justify.Center" Spacing="3" Class="mt-4">
+                <MudButton Variant="Variant.Filled" Color="Color.Dark" Size="Size.Large"
+                           StartIcon="@Icons.Material.Filled.ShoppingBag"
+                           Style="min-height: 68px; min-width: 210px; font-size: 1.2rem; font-weight: 700;"
+                           OnClick="@(() => StartWithMode(isEatIn: false))">
+                    Takeaway
+                </MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Inherit" Size="Size.Large"
+                           StartIcon="@Icons.Material.Filled.Restaurant"
+                           Style="min-height: 68px; min-width: 210px; font-size: 1.2rem; font-weight: 700; border-color: #fff; color: #fff;"
+                           OnClick="@(() => StartWithMode(isEatIn: true))">
+                    Eat In
+                </MudButton>
+            </MudStack>
+        </MudPaper>
+    </MudContainer>
+}
+else if (_confirmedOrder is not null)
+{
+    <!-- ORDER CONFIRMATION SCREEN (AUTO-RESETS) -->
+    <MudContainer MaxWidth="MaxWidth.Small" Class="d-flex flex-column align-center justify-center" Style="min-height: 78vh;">
+        <MudPaper Elevation="6" Class="pa-8 text-center" Style="width: 100%; border-top: 6px solid #66BB6A;">
+            <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" Style="font-size: 4.5rem;" />
+            <MudText Typo="Typo.h4" Class="font-weight-bold mt-3">Order Sent to Kitchen!</MudText>
+            <MudText Typo="Typo.h2" Color="Color.Primary" Class="font-weight-bold my-3">
+                #@_confirmedOrder.OrderNumber
+            </MudText>
+            <MudText Typo="Typo.body1" Color="Color.Secondary" Class="mb-4">
+                @(_confirmedOrder.PaymentMethod == PaymentMethod.Cash
+                    ? "Please take your ticket to the counter to pay."
+                    : "Payment complete. Listen for your order number.")
+            </MudText>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large" OnClick="ResetToAttractScreen">
+                Start New Order (@_confirmResetSeconds s)
+            </MudButton>
+        </MudPaper>
+    </MudContainer>
+}
+else
+{
+    <!-- ACTIVE SELF-ORDER TOUCH INTERFACE -->
+    <div @onclick="ResetInactivityTimer">
+        <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-3 pb-16">
+            @if (_secondsUntilReset <= 15)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Filled" Dense="true" Class="mb-3">
+                    Still ordering? Screen will reset in @_secondsUntilReset seconds. Tap anywhere to continue.
+                </MudAlert>
+            }
+
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-3">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudText Typo="Typo.h5" Class="font-weight-bold">@Settings.Store.StoreName</MudText>
+                    <MudChip T="string" Color="Color.Primary" Variant="Variant.Filled" Size="Size.Small">
+                        @(_isEatIn ? (string.IsNullOrWhiteSpace(_tableNumber) ? "Eat In" : $"Table #{_tableNumber}") : "Takeaway")
+                    </MudChip>
+                </MudStack>
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.RestartAlt" OnClick="ResetToAttractScreen">
+                    Cancel &amp; Start Over
+                </MudButton>
+            </MudStack>
+
+            <!-- Category Touch Strip -->
+            <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="2" Class="mb-4">
+                @foreach (var cat in _categories)
+                {
+                    <MudButton Variant="@(_selectedCategoryId == cat.Id ? Variant.Filled : Variant.Outlined)"
+                               Color="Color.Primary" Size="Size.Large"
+                               OnClick="@(() => _selectedCategoryId = cat.Id)">
+                        @cat.Name
+                    </MudButton>
+                }
+            </MudStack>
+
+            <MudGrid Spacing="3">
+                <!-- Menu Grid -->
+                <MudItem xs="12" md="8">
+                    <MudGrid Spacing="2">
+                        @foreach (var item in ActiveItems)
+                        {
+                            <MudItem xs="6" sm="4">
+                                <MudCard Elevation="3" Class="menu-item-card pa-3" Style="height: 100%; cursor: pointer;" @onclick="@(() => SelectItemAsync(item))">
+                                    <MudStack Justify="Justify.SpaceBetween" Style="height: 100%;" Spacing="1">
+                                        <div>
+                                            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">@item.Name</MudText>
+                                            @if (!string.IsNullOrWhiteSpace(item.Description))
+                                            {
+                                                <MudText Typo="Typo.caption" Color="Color.Secondary">@item.Description</MudText>
+                                            }
+                                            @if (item.Allergens.Count > 0)
+                                            {
+                                                <MudText Typo="Typo.caption" Color="Color.Warning" Style="display:block;" Class="mt-1">
+                                                    Allergens: @UkAllergens.FormatWarning(item.Allergens)
+                                                </MudText>
+                                            }
+                                        </div>
+                                        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+                                            <MudText Typo="Typo.h6" Color="Color.Primary" Class="font-weight-bold">
+                                                @Settings.Store.CurrencySymbol@item.BasePrice.ToString("0.00")
+                                            </MudText>
+                                            <MudIcon Icon="@Icons.Material.Filled.AddCircle" Color="Color.Primary" />
+                                        </MudStack>
+                                    </MudStack>
+                                </MudCard>
+                            </MudItem>
+                        }
+                    </MudGrid>
+                </MudItem>
+
+                <!-- Kiosk Basket Panel -->
+                <MudItem xs="12" md="4">
+                    <MudPaper Elevation="4" Class="pa-4" Style="position: sticky; top: 76px;">
+                        <MudText Typo="Typo.h6" Class="font-weight-bold mb-2">Your Order (@_basket.Sum(x => x.Quantity))</MudText>
+                        <MudDivider Class="mb-3" />
+
+                        @if (_basket.Count == 0)
+                        {
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="py-6 text-center">
+                                Tap any menu item to add it to your order.
+                            </MudText>
+                        }
+                        else
+                        {
+                            <MudStack Spacing="2" Style="max-height: 42vh; overflow-y: auto;">
+                                @foreach (var line in _basket)
+                                {
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                                        <div>
+                                            <MudText Typo="Typo.body2" Class="font-weight-bold">@line.Quantity x @line.Name</MudText>
+                                            @if (!string.IsNullOrWhiteSpace(line.ModifierSummary))
+                                            {
+                                                <MudText Typo="Typo.caption" Color="Color.Secondary">@line.ModifierSummary</MudText>
+                                            }
+                                        </div>
+                                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                            <MudText Typo="Typo.body2" Class="font-weight-bold">@Settings.Store.CurrencySymbol@line.LineTotal.ToString("0.00")</MudText>
+                                            <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Color="Color.Error"
+                                                           OnClick="@(() => _basket.Remove(line))" />
+                                        </MudStack>
+                                    </MudStack>
+                                }
+                            </MudStack>
+                            <MudDivider Class="my-3" />
+                            <MudStack Row="true" Justify="Justify.SpaceBetween" Class="mb-3">
+                                <MudText Typo="Typo.h6" Class="font-weight-bold">Total</MudText>
+                                <MudText Typo="Typo.h5" Color="Color.Primary" Class="font-weight-bold">
+                                    @Settings.Store.CurrencySymbol@BasketTotal.ToString("0.00")
+                                </MudText>
+                            </MudStack>
+
+                            <MudTextField @bind-Value="_customerName" Label="Your Name (optional)" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+
+                            <MudStack Spacing="2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Large" FullWidth="true"
+                                           StartIcon="@Icons.Material.Filled.PointOfSale" Disabled="_submitting"
+                                           OnClick="@(() => SubmitKioskOrderAsync(PaymentMethod.Cash))">
+                                    Order Now — Pay at Counter
+                                </MudButton>
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large" FullWidth="true"
+                                           StartIcon="@Icons.Material.Filled.CreditCard" Disabled="_submitting"
+                                           OnClick="@(() => SubmitKioskOrderAsync(PaymentMethod.CardTerminal))">
+                                    Pay by Card Terminal
+                                </MudButton>
+                            </MudStack>
+                        }
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        </MudContainer>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "table")] public string? TableQuery { get; set; }
+
+    private List<Category> _categories = new();
+    private List<MenuItem> _items = new();
+    private Guid _selectedCategoryId;
+    private readonly List<BasketItem> _basket = new();
+
+    private bool _showAttractScreen = true;
+    private bool _isEatIn;
+    private string? _tableNumber;
+    private string? _customerName;
+    private bool _submitting;
+    private Order? _confirmedOrder;
+
+    private System.Threading.Timer? _timer;
+    private int _secondsUntilReset = 60;
+    private int _confirmResetSeconds = 8;
+
+    private IEnumerable<MenuItem> ActiveItems =>
+        _items.Where(i => i.IsAvailable && (_selectedCategoryId == Guid.Empty || i.CategoryId == _selectedCategoryId));
+
+    private decimal BasketTotal => _basket.Sum(i => i.LineTotal);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _tableNumber = TableQuery?.Trim();
+        if (!string.IsNullOrWhiteSpace(_tableNumber))
+            _isEatIn = true;
+
+        var (cats, items) = await Supabase.GetMenuCatalogueAsync();
+        _categories = cats.Where(c => c.IsActive).ToList();
+        _items = items;
+        _selectedCategoryId = _categories.FirstOrDefault()?.Id ?? Guid.Empty;
+
+        _timer = new System.Threading.Timer(_ => InvokeAsync(OnTick), null, 1000, 1000);
+    }
+
+    private void StartSession() => StartWithMode(_isEatIn);
+
+    private void StartWithMode(bool isEatIn)
+    {
+        _isEatIn = isEatIn;
+        _showAttractScreen = false;
+        _confirmedOrder = null;
+        _secondsUntilReset = 60;
+    }
+
+    private void ResetInactivityTimer() => _secondsUntilReset = 60;
+
+    private void ResetToAttractScreen()
+    {
+        _basket.Clear();
+        _customerName = null;
+        _confirmedOrder = null;
+        _showAttractScreen = true;
+        _secondsUntilReset = 60;
+        _confirmResetSeconds = 8;
+    }
+
+    private void OnTick()
+    {
+        if (_confirmedOrder is not null)
+        {
+            _confirmResetSeconds--;
+            if (_confirmResetSeconds <= 0) ResetToAttractScreen();
+            StateHasChanged();
+            return;
+        }
+
+        if (!_showAttractScreen)
+        {
+            _secondsUntilReset--;
+            if (_secondsUntilReset <= 0) ResetToAttractScreen();
+            StateHasChanged();
+        }
+    }
+
+    private async Task SelectItemAsync(MenuItem item)
+    {
+        ResetInactivityTimer();
+        if (item.ModifierGroups.Count > 0 || item.AllowHalfAndHalf)
+        {
+            var parameters = new DialogParameters<ModifierSelectorDialog>
+            {
+                { x => x.Item, item },
+                { x => x.HalfAndHalfOptions, _items.Where(i => i.AllowHalfAndHalf && i.IsAvailable).ToList() }
+            };
+            var dialog = await DialogService.ShowAsync<ModifierSelectorDialog>(item.Name, parameters,
+                new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+            var result = await dialog.Result;
+            if (result is { Canceled: false, Data: ModifierSelectorDialog.ModifierSelectionResult sel })
+            {
+                _basket.Add(new BasketItem
+                {
+                    MenuItemId = item.Id,
+                    Name = item.Name,
+                    BasePrice = item.BasePrice,
+                    Quantity = sel.Quantity,
+                    SelectedModifiers = sel.SelectedModifiers,
+                    Allergens = item.Allergens.ToList(),
+                    IsZeroRatedVat = item.IsZeroRatedVat,
+                    Notes = sel.Notes
+                });
+            }
+        }
+        else
+        {
+            var existing = _basket.FirstOrDefault(b => b.MenuItemId == item.Id && b.SelectedModifiers.Count == 0);
+            if (existing is not null) existing.Quantity++;
+            else
+            {
+                _basket.Add(new BasketItem
+                {
+                    MenuItemId = item.Id,
+                    Name = item.Name,
+                    BasePrice = item.BasePrice,
+                    Quantity = 1,
+                    Allergens = item.Allergens.ToList(),
+                    IsZeroRatedVat = item.IsZeroRatedVat
+                });
+            }
+        }
+    }
+
+    private async Task SubmitKioskOrderAsync(PaymentMethod paymentMethod)
+    {
+        if (_basket.Count == 0 || _submitting) return;
+        _submitting = true;
+        try
+        {
+            var order = new Order
+            {
+                Source = OrderSource.PosWalkin,
+                FulfillmentType = FulfillmentType.Collection,
+                Status = OrderStatus.Pending,
+                PaymentMethod = paymentMethod,
+                PaymentStatus = paymentMethod == PaymentMethod.CardTerminal ? PaymentStatus.Paid : PaymentStatus.Unpaid,
+                CustomerName = string.IsNullOrWhiteSpace(_customerName) ? "Kiosk Customer" : _customerName.Trim(),
+                TableNumber = _isEatIn ? (string.IsNullOrWhiteSpace(_tableNumber) ? "Eat-In" : _tableNumber) : null,
+                Subtotal = BasketTotal,
+                Total = BasketTotal,
+                Items = _basket.Select(b => new OrderItem
+                {
+                    MenuItemId = b.MenuItemId,
+                    ItemNameSnapshot = b.Name,
+                    Quantity = b.Quantity,
+                    UnitPrice = b.UnitPrice,
+                    SelectedModifiers = b.SelectedModifiers.ToList(),
+                    AllergensSnapshot = b.Allergens.ToList(),
+                    IsZeroRatedVat = b.IsZeroRatedVat,
+                    LineTotal = b.LineTotal
+                }).ToList()
+            };
+
+            _confirmedOrder = await Supabase.CreateOrderAsync(order);
+            _confirmResetSeconds = 8;
+            _basket.Clear();
+            await PrinterSetup.PrintOrderAsync(_confirmedOrder, Settings.Store, "Kitchen");
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Could not submit kiosk order: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _submitting = false;
+        }
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

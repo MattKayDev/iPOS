@@ -1,0 +1,33 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+
+# Node.js
+node_modules/
+dist/
+src/iPOS.WebhookServer/public/
+npm-debug.log*
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+appsettings.Development.json
+appsettings.Local.json
+*.keystore
+*.jks
+
+# Release outputs (uploaded to Hostinger / GitHub Releases)
+releases/
+Archive.zip
+
+# OS / IDE
+.DS_Store
+*.textClipping
+Thumbs.db
+.idea/
+.vscode/

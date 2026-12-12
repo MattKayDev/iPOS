@@ -1,0 +1,372 @@
+@page "/kds"
+@attribute [Authorize(Roles = "kitchen,cashier,admin,super_admin")]
+@implements IDisposable
+@inject SupabaseService Supabase
+@inject NotificationService Notifications
+@inject AppSettings Settings
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<PageTitle>Kitchen Display (KDS) — @Settings.Store.StoreName</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.False" Class="pa-4">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Wrap="Wrap.Wrap" Class="mb-3" Spacing="2">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.Kitchen" Color="Color.Success" Size="Size.Large" />
+            <MudText Typo="Typo.h5" Class="font-weight-bold" Style="white-space: nowrap;">Kitchen Display</MudText>
+            <MudChip T="string" Color="Color.Info" Size="Size.Small">@_orders.Count Active</MudChip>
+            @if (_lastUndo is not null)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning"
+                           StartIcon="@Icons.Material.Filled.Undo" Style="white-space: nowrap;"
+                           OnClick="UndoLastActionAsync">
+                    Undo #@_lastUndo.OrderNumber
+                </MudButton>
+            }
+        </MudStack>
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+            <MudButtonGroup Variant="Variant.Outlined" OverrideStyles="false" Size="Size.Small">
+                <MudButton Style="white-space: nowrap;" Color="@(Settings.Store.BusyMode == StoreBusyMode.Normal ? Color.Success : Color.Default)"
+                           Variant="@(Settings.Store.BusyMode == StoreBusyMode.Normal ? Variant.Filled : Variant.Outlined)"
+                           OnClick="@(() => SetBusyModeAsync(StoreBusyMode.Normal))">Normal</MudButton>
+                <MudButton Style="white-space: nowrap;" Color="@(Settings.Store.BusyMode == StoreBusyMode.Busy ? Color.Warning : Color.Default)"
+                           Variant="@(Settings.Store.BusyMode == StoreBusyMode.Busy ? Variant.Filled : Variant.Outlined)"
+                           OnClick="@(() => SetBusyModeAsync(StoreBusyMode.Busy))">Busy (+@Settings.Store.BusyExtraMinutes m)</MudButton>
+                <MudButton Style="white-space: nowrap;" Color="@(Settings.Store.BusyMode == StoreBusyMode.Paused ? Color.Error : Color.Default)"
+                           Variant="@(Settings.Store.BusyMode == StoreBusyMode.Paused ? Variant.Filled : Variant.Outlined)"
+                           OnClick="@(() => SetBusyModeAsync(StoreBusyMode.Paused))">Pause</MudButton>
+            </MudButtonGroup>
+            <MudSwitch T="bool" @bind-Value="_soundEnabled" Color="Color.Success" Label="Chime" />
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Style="white-space: nowrap;" StartIcon="@Icons.Material.Filled.VolumeUp" OnClick="TestChimeAsync">
+                Test
+            </MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Style="white-space: nowrap;" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadOrdersAsync">
+                Refresh
+            </MudButton>
+        </MudStack>
+    </MudStack>
+
+    <!-- Status Filter Pills -->
+    <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" Class="mb-3">
+        <MudChip T="string" Size="Size.Small"
+                 Color="@(_statusFilter is null ? Color.Primary : Color.Default)"
+                 Variant="@(_statusFilter is null ? Variant.Filled : Variant.Outlined)"
+                 OnClick="@(() => _statusFilter = null)">
+            All (@_orders.Count)
+        </MudChip>
+        @foreach (var st in new[] { OrderStatus.Pending, OrderStatus.Preparing, OrderStatus.Ready, OrderStatus.OutForDelivery })
+        {
+            var count = _orders.Count(o => o.Status == st);
+            <MudChip T="string" Size="Size.Small"
+                     Color="@(_statusFilter == st ? StatusColor(st) : Color.Default)"
+                     Variant="@(_statusFilter == st ? Variant.Filled : Variant.Outlined)"
+                     OnClick="@(() => _statusFilter = st)">
+                @st.ToDisplayLabel() (@count)
+            </MudChip>
+        }
+    </MudStack>
+
+    <!-- All-Day Kitchen Prep Summary Bar (aggregated active items for chefs) -->
+    @if (PrepSummary.Count > 0)
+    {
+        <MudPaper Class="kds-prep-bar pa-3 mb-4" Elevation="2">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="1">
+                <MudText Typo="Typo.caption" Color="Color.Success" Class="font-weight-bold mr-2">
+                    PREP QUEUE (ALL-DAY):
+                </MudText>
+                @foreach (var entry in PrepSummary)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Dark" Variant="Variant.Filled">
+                        <b>@entry.Qty×</b>&nbsp;@entry.Name
+                    </MudChip>
+                }
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (!FilteredOrders.Any())
+    {
+        <MudPaper Class="pa-12 text-center" Elevation="2">
+            <MudIcon Icon="@Icons.Material.Filled.CheckCircleOutline" Color="Color.Success" Size="Size.Large" />
+            <MudText Typo="Typo.h5" Class="mt-2">
+                @(_statusFilter is null ? "All caught up! Waiting for new orders..." : $"No {_statusFilter.Value.ToDisplayLabel()} tickets right now.")
+            </MudText>
+        </MudPaper>
+    }
+    else
+    {
+        <MudGrid Spacing="3">
+            @foreach (var order in FilteredOrders)
+            {
+                var waitMinutes = Math.Max(0, (int)(DateTimeOffset.UtcNow - order.CreatedAt).TotalMinutes);
+                var urgencyClass = waitMinutes >= 15 ? "kds-ticket-urgent" : waitMinutes >= 8 ? "kds-ticket-warning" : "kds-ticket-fresh";
+
+                <MudItem xs="12" sm="6" md="4" lg="3">
+                    <MudCard Elevation="5" Class="@($"kds-ticket-card {urgencyClass}")" Style="height:100%; display:flex; flex-direction:column;">
+                        <MudCardHeader>
+                            <CardHeaderContent>
+                                <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                                    <MudText Typo="Typo.h5" Class="font-weight-bold">#@order.OrderNumber</MudText>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                        <MudChip T="string" Size="Size.Small" Color="@(waitMinutes >= 15 ? Color.Error : waitMinutes >= 8 ? Color.Warning : Color.Success)">
+                                            @waitMinutes min
+                                        </MudChip>
+                                        <AuthorizeView Roles="cashier,admin,super_admin">
+                                            <Authorized>
+                                                <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.Cancel"
+                                                               title="Cancel / Refund Ticket"
+                                                               OnClick="@(() => CancelTicketAsync(order))" />
+                                            </Authorized>
+                                        </AuthorizeView>
+                                    </MudStack>
+                                </MudStack>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="1" Class="mt-1">
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                                             Color="@(order.FulfillmentType == FulfillmentType.Delivery ? Color.Primary : Color.Info)">
+                                        @order.FulfillmentType.ToString().ToUpperInvariant()
+                                    </MudChip>
+                                    @if (!string.IsNullOrWhiteSpace(order.TableNumber))
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Filled">
+                                            TABLE #@order.TableNumber
+                                        </MudChip>
+                                    }
+                                    @if (order.FulfillmentType == FulfillmentType.Delivery)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="@(string.IsNullOrWhiteSpace(order.DriverName) ? Color.Default : Color.Success)"
+                                                 Variant="Variant.Outlined" OnClick="@(() => CycleDriver(order))">
+                                            @(string.IsNullOrWhiteSpace(order.DriverName) ? "Assign Driver" : $"Driver: {order.DriverName}")
+                                        </MudChip>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(order.CustomerName))
+                                    {
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@order.CustomerName</MudText>
+                                    }
+                                </MudStack>
+                            </CardHeaderContent>
+                        </MudCardHeader>
+
+                        <MudCardContent Style="flex:1;">
+                            <MudChip T="string" Size="Size.Small" Color="@StatusColor(order.Status)" Class="mb-2">
+                                @order.Status.ToDisplayLabel()
+                            </MudChip>
+
+                            <MudDivider Class="mb-2" />
+
+                            @foreach (var item in order.Items)
+                            {
+                                <div class="mb-2">
+                                    <MudText Typo="Typo.subtitle1" Class="font-weight-bold">
+                                        @item.Quantity x @item.ItemNameSnapshot
+                                    </MudText>
+                                    @if (item.SelectedModifiers.Count > 0)
+                                    {
+                                        <MudText Typo="Typo.body2" Color="Color.Warning" Class="ml-3">
+                                            + @string.Join(", ", item.SelectedModifiers.Select(m => m.OptionName))
+                                        </MudText>
+                                    }
+                                    @if (item.AllergensSnapshot.Count > 0)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" Class="ml-3 mt-1">
+                                            ALLERGENS: @UkAllergens.FormatWarning(item.AllergensSnapshot)
+                                        </MudChip>
+                                    }
+                                </div>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(order.Notes))
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                                    @order.Notes
+                                </MudAlert>
+                            }
+                        </MudCardContent>
+
+                        <MudCardActions Class="pa-3">
+                            @{
+                                var (nextStatus, nextLabel, btnColor) = GetNextAction(order);
+                            }
+                            <MudButton Variant="Variant.Filled" Color="@btnColor" FullWidth="true" Size="Size.Large"
+                                       OnClick="@(() => AdvanceStatusAsync(order, nextStatus))">
+                                @nextLabel
+                            </MudButton>
+                        </MudCardActions>
+                    </MudCard>
+                </MudItem>
+            }
+        </MudGrid>
+    }
+</MudContainer>
+
+@code {
+    private sealed record KdsUndoAction(Guid OrderId, int OrderNumber, OrderStatus PreviousStatus);
+
+    private List<Order> _orders = new();
+    private readonly HashSet<Guid> _knownPendingIds = new();
+    private readonly SemaphoreSlim _reloadLock = new(1, 1);
+    private OrderStatus? _statusFilter;
+    private KdsUndoAction? _lastUndo;
+    private bool _soundEnabled = true;
+    private PeriodicTimer? _clockTimer;
+    private CancellationTokenSource? _cts;
+
+    private IEnumerable<Order> FilteredOrders =>
+        _statusFilter is null ? _orders : _orders.Where(o => o.Status == _statusFilter.Value);
+
+    private List<(string Name, int Qty)> PrepSummary => _orders
+        .Where(o => o.Status is OrderStatus.Pending or OrderStatus.Preparing)
+        .SelectMany(o => o.Items)
+        .Where(i => !i.IsRefunded)
+        .GroupBy(i => i.ItemNameSnapshot, StringComparer.OrdinalIgnoreCase)
+        .Select(g => (Name: g.First().ItemNameSnapshot, Qty: g.Sum(x => x.Quantity)))
+        .OrderByDescending(x => x.Qty)
+        .Take(10)
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Settings.Features.EnableKds)
+        {
+            Nav.NavigateTo(Settings.DefaultLandingRoute, replace: true);
+            return;
+        }
+        Supabase.OnOrdersChanged += HandleOrdersChanged;
+        await Supabase.SubscribeToOrdersRealtimeAsync();
+        await LoadOrdersAsync();
+
+        _cts = new CancellationTokenSource();
+        _clockTimer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        _ = RunClockLoopAsync(_cts.Token);
+    }
+
+    private async Task RunClockLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (_clockTimer is not null && await _clockTimer.WaitForNextTickAsync(ct))
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task LoadOrdersAsync()
+    {
+        if (!await _reloadLock.WaitAsync(0)) return;
+        try
+        {
+            var active = await Supabase.GetActiveOrdersAsync();
+            var hasNewPending = active.Any(o => o.Status == OrderStatus.Pending && !_knownPendingIds.Contains(o.Id));
+
+            foreach (var o in active.Where(o => o.Status == OrderStatus.Pending))
+            {
+                _knownPendingIds.Add(o.Id);
+            }
+
+            var firstLoad = _orders.Count == 0;
+            _orders = active;
+
+            if (!firstLoad && hasNewPending && _soundEnabled)
+            {
+                await TestChimeAsync();
+            }
+        }
+        finally
+        {
+            _reloadLock.Release();
+        }
+    }
+
+    private void HandleOrdersChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadOrdersAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task AdvanceStatusAsync(Order order, OrderStatus nextStatus)
+    {
+        _lastUndo = new KdsUndoAction(order.Id, order.OrderNumber, order.Status);
+        await Supabase.UpdateOrderStatusAsync(order.Id, nextStatus);
+        var updatedOrder = await Supabase.GetOrderByIdAsync(order.Id);
+        if (updatedOrder is not null)
+        {
+            await Notifications.SendOrderStatusUpdateAsync(updatedOrder);
+        }
+        await LoadOrdersAsync();
+    }
+
+    private async Task CancelTicketAsync(Order order)
+    {
+        _lastUndo = new KdsUndoAction(order.Id, order.OrderNumber, order.Status);
+        await Supabase.CancelOrderAsync(order.Id);
+        await LoadOrdersAsync();
+    }
+
+    private async Task UndoLastActionAsync()
+    {
+        if (_lastUndo is null) return;
+        var undo = _lastUndo;
+        _lastUndo = null;
+        await Supabase.UpdateOrderStatusAsync(undo.OrderId, undo.PreviousStatus);
+        await LoadOrdersAsync();
+    }
+
+    private async Task SetBusyModeAsync(StoreBusyMode mode)
+    {
+        Settings.Store.BusyMode = mode;
+        await Supabase.SaveStoreSettingsAsync(Settings.Store);
+        Snackbar.Add($"Store status set to: {mode}", mode == StoreBusyMode.Paused ? Severity.Error : Severity.Warning);
+    }
+
+    private async Task TestChimeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("iPosAudio.playNewOrderChime");
+        }
+        catch { }
+    }
+
+    private static (OrderStatus Next, string Label, Color Color) GetNextAction(Order order) => order.Status switch
+    {
+        OrderStatus.Pending => (OrderStatus.Preparing, "Start Preparing", Color.Info),
+        OrderStatus.Preparing => (OrderStatus.Ready, "Mark Ready", Color.Success),
+        OrderStatus.Ready when order.FulfillmentType == FulfillmentType.Delivery =>
+            (OrderStatus.OutForDelivery, "Send Out for Delivery", Color.Primary),
+        OrderStatus.Ready => (OrderStatus.Completed, "Complete Collection", Color.Success),
+        OrderStatus.OutForDelivery => (OrderStatus.Completed, "Mark Delivered", Color.Success),
+        _ => (OrderStatus.Completed, "Complete", Color.Success)
+    };
+
+    private static readonly string[] DefaultDrivers = ["Driver 1", "Driver 2", "Driver 3", ""];
+
+    private void CycleDriver(Order order)
+    {
+        var idx = Array.IndexOf(DefaultDrivers, order.DriverName ?? string.Empty);
+        order.DriverName = DefaultDrivers[(idx + 1) % DefaultDrivers.Length];
+        if (string.IsNullOrWhiteSpace(order.DriverName)) order.DriverName = null;
+    }
+
+    private static Color StatusColor(OrderStatus status) => status switch
+    {
+        OrderStatus.Pending => Color.Warning,
+        OrderStatus.Preparing => Color.Info,
+        OrderStatus.Ready => Color.Success,
+        OrderStatus.OutForDelivery => Color.Primary,
+        _ => Color.Default
+    };
+
+    public void Dispose()
+    {
+        Supabase.OnOrdersChanged -= HandleOrdersChanged;
+        _cts?.Cancel();
+        _clockTimer?.Dispose();
+        _cts?.Dispose();
+        _reloadLock.Dispose();
+    }
+}

@@ -1,0 +1,258 @@
+@page "/marketplace"
+@inject SupabaseService Supabase
+@inject MarketplaceApiService MarketplaceApi
+@inject AppSettings Settings
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+
+<PageTitle>Local Takeaways — iPOS Marketplace</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4 pb-12">
+    <!-- Marketplace Hero with UK Postcode Search -->
+    <MudPaper Class="storefront-hero pa-6 mb-5" Elevation="5">
+        <MudStack Spacing="3">
+            <div>
+                <MudChip T="string" Size="Size.Small" Color="Color.Surface" Variant="Variant.Filled" Icon="@Icons.Material.Filled.Bolt" Class="mb-2">
+                    Direct From Local Kitchens • Fair Fees
+                </MudChip>
+                <MudText Typo="Typo.h3" Class="font-weight-bold">Order from your favourite local takeaways</MudText>
+                <MudText Typo="Typo.subtitle1" Style="opacity: 0.92;">
+                    Enter your UK postcode to discover nearby restaurants, live wait times, UK hygiene ratings &amp; direct prices.
+                </MudText>
+            </div>
+
+            <MudGrid Spacing="2" Class="align-center">
+                <MudItem xs="12" sm="5" md="4">
+                    <MudTextField @bind-Value="_postcodeInput" Label="Your UK Postcode (e.g. SW1A 1AA)"
+                                  Variant="Variant.Filled" Margin="Margin.Dense"
+                                  Style="background: rgba(255,255,255,0.95); border-radius: 8px;"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.LocationOn" />
+                </MudItem>
+                <MudItem xs="6" sm="3" md="2">
+                    <MudButton Variant="Variant.Filled" Color="Color.Dark" FullWidth="true" Size="Size.Large"
+                               Disabled="_searchingPostcode" OnClick="SearchByPostcodeAsync">
+                        @(_searchingPostcode ? "Finding..." : "Find Food")
+                    </MudButton>
+                </MudItem>
+                <MudItem xs="6" sm="4" md="4">
+                    <MudTextField @bind-Value="_textSearch" Immediate="true" Clearable="true"
+                                  Label="Search restaurant or cuisine..."
+                                  Variant="Variant.Filled" Margin="Margin.Dense"
+                                  Style="background: rgba(255,255,255,0.95); border-radius: 8px;"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
+                </MudItem>
+            </MudGrid>
+
+            @if (!string.IsNullOrWhiteSpace(_activePostcodeBanner))
+            {
+                <MudText Typo="Typo.body2" Class="font-weight-bold">
+                    <MudIcon Icon="@Icons.Material.Filled.Place" Size="Size.Small" /> @_activePostcodeBanner
+                </MudText>
+            }
+        </MudStack>
+    </MudPaper>
+
+    <!-- Cuisine & Quick Filter Chips -->
+    <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap" Class="mb-4">
+        @foreach (var cuisine in _cuisineFilters)
+        {
+            <MudChip T="string" Size="Size.Medium"
+                     Color="@(_selectedCuisine == cuisine ? Color.Primary : Color.Default)"
+                     Variant="@(_selectedCuisine == cuisine ? Variant.Filled : Variant.Outlined)"
+                     OnClick="@(() => _selectedCuisine = cuisine)">
+                @cuisine
+            </MudChip>
+        }
+        <MudChip T="string" Size="Size.Medium"
+                 Color="@(_freeDeliveryOnly ? Color.Success : Color.Default)"
+                 Variant="@(_freeDeliveryOnly ? Variant.Filled : Variant.Outlined)"
+                 Icon="@Icons.Material.Filled.DeliveryDining"
+                 OnClick="@(() => _freeDeliveryOnly = !_freeDeliveryOnly)">
+            Free Delivery Available
+        </MudChip>
+        <MudChip T="string" Size="Size.Medium"
+                 Color="@(_openOnly ? Color.Info : Color.Default)"
+                 Variant="@(_openOnly ? Variant.Filled : Variant.Outlined)"
+                 OnClick="@(() => _openOnly = !_openOnly)">
+            Accepting Orders
+        </MudChip>
+    </MudStack>
+
+    <!-- Restaurant Cards Grid -->
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (!FilteredRestaurants.Any())
+    {
+        <MudPaper Class="pa-10 text-center" Elevation="2">
+            <MudIcon Icon="@Icons.Material.Filled.Storefront" Size="Size.Large" Color="Color.Secondary" />
+            <MudText Typo="Typo.h6" Class="mt-2">No takeaways matched your filters or delivery radius.</MudText>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Class="mt-3" OnClick="ResetFilters">
+                Show All Takeaways
+            </MudButton>
+        </MudPaper>
+    }
+    else
+    {
+        <MudText Typo="Typo.subtitle2" Color="Color.Secondary" Class="mb-3">
+            Showing <b>@FilteredRestaurants.Count()</b> local @(FilteredRestaurants.Count() == 1 ? "takeaway" : "takeaways")
+        </MudText>
+
+        <MudGrid Spacing="3">
+            @foreach (var rest in FilteredRestaurants)
+            {
+                <MudItem xs="12" sm="6" lg="4">
+                    <MudCard Elevation="4" Class="menu-item-card" Style="height:100%; display:flex; flex-direction:column; border-top:none; overflow:hidden;">
+                        <!-- Gradient Banner -->
+                        <div style="@($"background: {rest.BannerGradient}; padding: 16px; color: white;")">
+                            <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Start">
+                                <div>
+                                    <MudText Typo="Typo.h6" Class="font-weight-bold">@rest.Name</MudText>
+                                    <MudText Typo="Typo.caption" Style="opacity: 0.9;">
+                                        @string.Join(" • ", rest.Cuisines)
+                                    </MudText>
+                                </div>
+                                <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Filled">
+                                    FHRS @rest.FsaHygieneRating/5
+                                </MudChip>
+                            </MudStack>
+                        </div>
+
+                        <MudCardContent Style="flex:1;">
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                                @rest.Tagline
+                            </MudText>
+
+                            <MudStack Row="true" Spacing="2" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center" Class="mb-2">
+                                <MudStack Row="true" Spacing="0" AlignItems="AlignItems.Center">
+                                    <MudIcon Icon="@Icons.Material.Filled.Star" Color="Color.Warning" Size="Size.Small" />
+                                    <MudText Typo="Typo.body2" Class="font-weight-bold ml-1">@rest.Rating.ToString("0.0")</MudText>
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-1">(@rest.ReviewCount)</MudText>
+                                </MudStack>
+
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                    • @(rest.EstimatedDeliveryMinutes + (rest.BusyMode == StoreBusyMode.Busy ? rest.BusyExtraMinutes : 0)) mins
+                                </MudText>
+
+                                @if (rest.DistanceMiles.HasValue)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Info" Class="font-weight-bold">
+                                        • @rest.DistanceMiles.Value.ToString("0.1") mi
+                                    </MudText>
+                                }
+                            </MudStack>
+
+                            <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary">
+                                    Delivery @Settings.Store.CurrencySymbol@rest.DefaultDeliveryFee.ToString("0.00")
+                                </MudChip>
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">
+                                    Min @Settings.Store.CurrencySymbol@rest.MinimumDeliveryOrder.ToString("0.00")
+                                </MudChip>
+                                @if (rest.BusyMode == StoreBusyMode.Busy)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Warning">Busy (+@rest.BusyExtraMinutes m)</MudChip>
+                                }
+                                else if (rest.BusyMode == StoreBusyMode.Paused)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Error">Paused</MudChip>
+                                }
+                            </MudStack>
+                        </MudCardContent>
+
+                        <MudCardActions Class="px-4 pb-4">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                                       EndIcon="@Icons.Material.Filled.ArrowForward"
+                                       OnClick="@(() => OpenRestaurantAsync(rest))">
+                                View Menu &amp; Order
+                            </MudButton>
+                        </MudCardActions>
+                    </MudCard>
+                </MudItem>
+            }
+        </MudGrid>
+    }
+</MudContainer>
+
+@code {
+    private readonly string[] _cuisineFilters = ["All", "Pizza", "Burgers", "Kebabs", "Chicken", "Indian", "Chinese"];
+
+    private List<Restaurant> _restaurants = new();
+    private bool _loading = true;
+    private bool _searchingPostcode;
+    private string _postcodeInput = string.Empty;
+    private string _textSearch = string.Empty;
+    private string _selectedCuisine = "All";
+    private bool _freeDeliveryOnly;
+    private bool _openOnly;
+    private string? _activePostcodeBanner;
+
+    private IEnumerable<Restaurant> FilteredRestaurants => _restaurants
+        .Where(r => _selectedCuisine == "All" || r.Cuisines.Any(c => c.Equals(_selectedCuisine, StringComparison.OrdinalIgnoreCase)))
+        .Where(r => !_freeDeliveryOnly || r.FreeDeliveryOver > 0m)
+        .Where(r => !_openOnly || r.BusyMode != StoreBusyMode.Paused)
+        .Where(r => !r.DistanceMiles.HasValue || r.DistanceMiles.Value <= r.MaxDeliveryMiles)
+        .Where(r => string.IsNullOrWhiteSpace(_textSearch)
+            || r.Name.Contains(_textSearch.Trim(), StringComparison.OrdinalIgnoreCase)
+            || r.Cuisines.Any(c => c.Contains(_textSearch.Trim(), StringComparison.OrdinalIgnoreCase)))
+        .OrderBy(r => r.DistanceMiles ?? 999)
+        .ThenByDescending(r => r.IsFeatured)
+        .ThenByDescending(r => r.Rating);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Settings.Features.EnableMarketplace)
+        {
+            Nav.NavigateTo(Settings.DefaultLandingRoute, replace: true);
+            return;
+        }
+        _restaurants = await Supabase.GetRestaurantsAsync();
+        _loading = false;
+    }
+
+    private async Task SearchByPostcodeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_postcodeInput))
+        {
+            foreach (var r in _restaurants) r.DistanceMiles = null;
+            _activePostcodeBanner = null;
+            return;
+        }
+
+        _searchingPostcode = true;
+        var geo = await MarketplaceApi.GeocodePostcodeAsync(_postcodeInput);
+        _searchingPostcode = false;
+
+        if (!geo.Found)
+        {
+            Snackbar.Add(geo.Message ?? "Postcode not found.", Severity.Warning);
+            return;
+        }
+
+        _postcodeInput = geo.NormalizedPostcode;
+        foreach (var r in _restaurants)
+        {
+            r.DistanceMiles = MarketplaceCalculator.HaversineMiles(geo.Latitude, geo.Longitude, r.Latitude, r.Longitude);
+        }
+
+        var inRange = _restaurants.Count(r => r.DistanceMiles <= r.MaxDeliveryMiles);
+        _activePostcodeBanner = $"Delivering to {geo.NormalizedPostcode} ({geo.Town}) — {inRange} takeaway(s) within delivery radius.";
+    }
+
+    private void ResetFilters()
+    {
+        _selectedCuisine = "All";
+        _textSearch = string.Empty;
+        _freeDeliveryOnly = false;
+        _openOnly = false;
+        _activePostcodeBanner = null;
+        foreach (var r in _restaurants) r.DistanceMiles = null;
+    }
+
+    private async Task OpenRestaurantAsync(Restaurant rest)
+    {
+        await Supabase.SetActiveRestaurantAsync(rest.Id);
+        Nav.NavigateTo($"r/{rest.Slug}");
+    }
+}

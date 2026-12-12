@@ -1,0 +1,30 @@
+{
+  "name": "ipos-webhook-server",
+  "version": "2.0.0",
+  "description": "Thin Node.js Express TypeScript API for Stripe webhooks, UK postcode delivery quotes, and Blazor WASM static hosting on Hostinger",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "if [ -x ./node_modules/.bin/tsc ]; then ./node_modules/.bin/tsc; elif [ -f dist/server.js ]; then echo 'Using pre-built dist/server.js'; else echo 'tsc not found and dist/server.js missing' >&2; exit 1; fi",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "compression": "^1.8.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^8.1.0",
+    "stripe": "^17.7.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/compression": "^1.7.5",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.4",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,828 @@
+@page "/order"
+@page "/r/{RestaurantSlug}"
+@implements IDisposable
+@inject SupabaseService Supabase
+@inject CartStateService Cart
+@inject PostcodeService Postcodes
+@inject AppSettings Settings
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+<PageTitle>Order Online — @Settings.Store.StoreName</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-4 pb-16">
+    @if (!string.IsNullOrWhiteSpace(TableNumber))
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Filled" Dense="true" Class="mb-3" Icon="@Icons.Material.Filled.TableRestaurant">
+            <strong>QR Table Ordering Active — Table #@TableNumber</strong> (your order will be brought straight to your table).
+        </MudAlert>
+    }
+    @{
+        var storeStatus = OpeningHoursEvaluator.Evaluate(Settings.Store);
+    }
+
+    <!-- Warm Storefront Hero Banner -->
+    @{
+        var heroStyle = !string.IsNullOrWhiteSpace(Supabase.ActiveRestaurant?.BannerGradient)
+            ? $"background: {Supabase.ActiveRestaurant.BannerGradient}; color: #fff; border-radius: 16px;"
+            : string.Empty;
+    }
+    <MudPaper Class="storefront-hero pa-5 mb-4" Style="@heroStyle" Elevation="4">
+        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+            <div>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                    <MudButton Variant="Variant.Text" Color="Color.Inherit" Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.ArrowBack" Href="marketplace" Style="min-width:0; padding-left:0;">
+                        All Takeaways
+                    </MudButton>
+                </MudStack>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                    <MudText Typo="Typo.h4" Class="font-weight-bold">@Settings.Store.StoreName</MudText>
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                             Color="@(!storeStatus.CanAcceptOnlineOrders ? Color.Error : (storeStatus.ExtraWaitMinutes > 0 ? Color.Warning : Color.Success))">
+                        @storeStatus.Headline
+                    </MudChip>
+                    @if (Supabase.ActiveRestaurant is not null)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Filled">
+                            FHRS @Supabase.ActiveRestaurant.FsaHygieneRating/5
+                        </MudChip>
+                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled" Icon="@Icons.Material.Filled.Star">
+                            @Supabase.ActiveRestaurant.Rating.ToString("0.0") (@Supabase.ActiveRestaurant.ReviewCount)
+                        </MudChip>
+                    }
+                </MudStack>
+                <MudText Typo="Typo.body2" Style="opacity: 0.92;" Class="mt-1">
+                    @Settings.Store.AddressLine1, @Settings.Store.City @Settings.Store.Postcode • Tel: @Settings.Store.Phone
+                </MudText>
+            </div>
+            <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                <MudChip T="string" Size="Size.Small" Color="Color.Surface" Variant="Variant.Filled" Icon="@Icons.Material.Filled.Verified">
+                    Order Direct • Best Prices
+                </MudChip>
+                @if (Settings.Store.FreeDeliveryOver > 0)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Filled" Icon="@Icons.Material.Filled.DeliveryDining">
+                        Free Delivery Over @Settings.Store.CurrencySymbol@Settings.Store.FreeDeliveryOver.ToString("0.##")
+                    </MudChip>
+                }
+            </MudStack>
+        </MudStack>
+    </MudPaper>
+
+    @if (!storeStatus.CanAcceptOnlineOrders)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Filled" Class="mb-4">
+            <b>@storeStatus.Headline:</b> @storeStatus.Detail
+        </MudAlert>
+    }
+    else if (storeStatus.ExtraWaitMinutes > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Filled" Class="mb-4">
+            <b>@storeStatus.Headline:</b> @storeStatus.Detail
+        </MudAlert>
+    }
+
+    <!-- Fulfillment, Postcode & Live Menu Search Bar -->
+    <MudPaper Class="pa-4 mb-4" Elevation="2" Style="border-radius: 14px;">
+        <MudGrid Class="align-center" Spacing="2">
+            <MudItem xs="12" md="4">
+                <MudButtonGroup Variant="Variant.Outlined" OverrideStyles="false" FullWidth="true">
+                    <MudButton Color="@(Cart.FulfillmentType == FulfillmentType.Collection ? Color.Primary : Color.Default)"
+                               Variant="@(Cart.FulfillmentType == FulfillmentType.Collection ? Variant.Filled : Variant.Outlined)"
+                               StartIcon="@Icons.Material.Filled.ShoppingBag"
+                               Style="white-space: nowrap;"
+                               OnClick="@(() => Cart.SetFulfillment(FulfillmentType.Collection))">
+                        Collection (15m)
+                    </MudButton>
+                    <MudButton Color="@(Cart.FulfillmentType == FulfillmentType.Delivery ? Color.Primary : Color.Default)"
+                               Variant="@(Cart.FulfillmentType == FulfillmentType.Delivery ? Variant.Filled : Variant.Outlined)"
+                               StartIcon="@Icons.Material.Filled.DeliveryDining"
+                               Style="white-space: nowrap;"
+                               OnClick="@(() => Cart.SetFulfillment(FulfillmentType.Delivery))">
+                        Delivery
+                    </MudButton>
+                </MudButtonGroup>
+            </MudItem>
+
+            @if (Cart.FulfillmentType == FulfillmentType.Delivery)
+            {
+                <MudItem xs="8" md="3">
+                    <MudTextField Value="_postcodeInput" ValueChanged="@((string v) => OnPostcodeChanged(v))"
+                                  Label="UK Postcode (e.g. SW1A 1AA)"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.LocationOn" />
+                </MudItem>
+                <MudItem xs="4" md="2">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                               Disabled="_checkingPostcode" OnClick="CheckPostcodeAsync">
+                        @(_checkingPostcode ? "Checking..." : "Check")
+                    </MudButton>
+                </MudItem>
+                <MudItem xs="12" md="3">
+                    <MudTextField @bind-Value="_menuSearch" Immediate="true" Clearable="true"
+                                  Label="Search menu..." Placeholder="Pizza, chips, cola..."
+                                  Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
+                </MudItem>
+            }
+            else
+            {
+                <MudItem xs="12" md="5">
+                    <MudTextField @bind-Value="_menuSearch" Immediate="true" Clearable="true"
+                                  Label="Search menu..." Placeholder="Search pizzas, burgers, kebabs, sides..."
+                                  Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
+                </MudItem>
+                <MudItem xs="12" md="3" Class="d-flex justify-end">
+                    <MudBadge Content="@Cart.TotalItemCount" Color="Color.Primary" Overlap="true" Visible="@(Cart.TotalItemCount > 0)">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                                   StartIcon="@Icons.Material.Filled.ShoppingCart"
+                                   OnClick="@(() => _basketOpen = true)">
+                            Basket (@Settings.Store.CurrencySymbol@Cart.Totals.Total.ToString("0.00"))
+                        </MudButton>
+                    </MudBadge>
+                </MudItem>
+            }
+        </MudGrid>
+
+        @if (Cart.FulfillmentType == FulfillmentType.Delivery)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Wrap="Wrap.Wrap" Class="mt-2">
+                <div style="flex:1;">
+                    @if (Cart.DeliveryQuote is not null)
+                    {
+                        <MudAlert Severity="@(Cart.DeliveryQuote.Deliverable ? Severity.Success : Severity.Error)" Dense="true">
+                            @Cart.DeliveryQuote.Message
+                            @if (Cart.DeliveryQuote.Deliverable)
+                            {
+                                <span>
+                                    — Fee: <b>@Settings.Store.CurrencySymbol@Cart.DeliveryQuote.DeliveryFee.ToString("0.00")</b>
+                                    | Est. @Cart.DeliveryQuote.EstimatedMinutes mins
+                                    | Min. order: @Settings.Store.CurrencySymbol@Cart.DeliveryQuote.MinimumOrderAmount.ToString("0.00")
+                                </span>
+                            }
+                        </MudAlert>
+                    }
+                </div>
+                <MudBadge Content="@Cart.TotalItemCount" Color="Color.Primary" Overlap="true" Visible="@(Cart.TotalItemCount > 0)" Class="ml-2">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                               StartIcon="@Icons.Material.Filled.ShoppingCart"
+                               OnClick="@(() => _basketOpen = true)">
+                        Basket (@Settings.Store.CurrencySymbol@Cart.Totals.Total.ToString("0.00"))
+                    </MudButton>
+                </MudBadge>
+            </MudStack>
+        }
+    </MudPaper>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <!-- Category Tabs with Icons (hidden while searching across all categories) -->
+        @if (string.IsNullOrWhiteSpace(_menuSearch))
+        {
+            <MudTabs Elevation="1" Rounded="true" ApplyEffectsToContainer="true" Class="mb-4"
+                     ActivePanelIndex="_activeCategoryIndex" ActivePanelIndexChanged="OnCategoryChanged">
+                @foreach (var cat in _categories)
+                {
+                    <MudTabPanel Text="@cat.Name" Icon="@GetCategoryIcon(cat.Name)" />
+                }
+            </MudTabs>
+        }
+        else
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-3">
+                <MudText Typo="Typo.subtitle1">
+                    Search results for <b>"@_menuSearch"</b> (@VisibleItems.Count() found)
+                </MudText>
+                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => _menuSearch = string.Empty)">Clear Search</MudButton>
+            </MudStack>
+        }
+
+        <!-- Menu Items Grid -->
+        @if (!VisibleItems.Any())
+        {
+            <MudPaper Class="pa-8 text-center" Elevation="1">
+                <MudIcon Icon="@Icons.Material.Filled.SearchOff" Size="Size.Large" Color="Color.Secondary" />
+                <MudText Typo="Typo.h6" Class="mt-2">No menu items matched "@_menuSearch"</MudText>
+            </MudPaper>
+        }
+        else
+        {
+            <MudGrid Spacing="3">
+                @foreach (var item in VisibleItems)
+                {
+                    <MudItem xs="12" sm="6" md="4" lg="3">
+                        <MudCard Elevation="3" Class="menu-item-card" Style="height:100%; display:flex; flex-direction:column;">
+                            <MudCardContent Style="flex:1;">
+                                <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Start" Spacing="1">
+                                    <MudText Typo="Typo.h6" Class="font-weight-bold">@item.Name</MudText>
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Filled" Class="font-weight-bold">
+                                        @Settings.Store.CurrencySymbol@item.BasePrice.ToString("0.00")
+                                    </MudChip>
+                                </MudStack>
+                                @if (!string.IsNullOrWhiteSpace(item.Description))
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                                        @item.Description
+                                    </MudText>
+                                }
+                                @if (item.Allergens.Count > 0)
+                                {
+                                    <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1" Class="mt-3">
+                                        @foreach (var allergen in item.Allergens)
+                                        {
+                                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning">
+                                                @allergen
+                                            </MudChip>
+                                        }
+                                    </MudStack>
+                                }
+                            </MudCardContent>
+                            <MudCardActions Class="px-4 pb-4">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                                           StartIcon="@(item.ModifierGroups.Count > 0 ? Icons.Material.Filled.Tune : Icons.Material.Filled.AddShoppingCart)"
+                                           OnClick="@(() => SelectMenuItemAsync(item))">
+                                    @(item.ModifierGroups.Count > 0 ? "Customize & Add" : "Add to Basket")
+                                </MudButton>
+                            </MudCardActions>
+                        </MudCard>
+                    </MudItem>
+                }
+            </MudGrid>
+        }
+
+        <!-- Customer Reviews Section -->
+        @if (Supabase.ActiveRestaurant is not null)
+        {
+            <MudPaper Class="pa-5 mt-8" Elevation="2" Style="border-radius: 14px;">
+                <MudGrid Spacing="4">
+                    <MudItem xs="12" md="7">
+                        <MudText Typo="Typo.h6" Class="font-weight-bold mb-3">
+                            Customer Reviews (@_reviews.Count)
+                        </MudText>
+                        @if (_reviews.Count == 0)
+                        {
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">Be the first to review @Settings.Store.StoreName!</MudText>
+                        }
+                        else
+                        {
+                            <MudStack Spacing="2">
+                                @foreach (var rev in _reviews.Take(5))
+                                {
+                                    <MudPaper Outlined="true" Class="pa-3">
+                                        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                                            <MudText Typo="Typo.subtitle2" Class="font-weight-bold">@rev.CustomerName</MudText>
+                                            <MudRating ReadOnly="true" SelectedValue="@rev.Rating" Size="Size.Small" />
+                                        </MudStack>
+                                        @if (!string.IsNullOrWhiteSpace(rev.Comment))
+                                        {
+                                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-1">@rev.Comment</MudText>
+                                        }
+                                    </MudPaper>
+                                }
+                            </MudStack>
+                        }
+                    </MudItem>
+                    <MudItem xs="12" md="5">
+                        <MudText Typo="Typo.h6" Class="font-weight-bold mb-2">Leave a Review</MudText>
+                        <MudStack Spacing="2">
+                            <MudRating @bind-SelectedValue="_reviewRating" />
+                            <MudTextField @bind-Value="_reviewName" Label="Your Name" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudTextField @bind-Value="_reviewComment" Label="How was your food?" Lines="2" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SubmitReviewAsync">Post Review</MudButton>
+                        </MudStack>
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+        }
+    }
+</MudContainer>
+
+<!-- Sticky Floating Basket Bar (visible when items are in basket & drawer closed) -->
+@if (Cart.TotalItemCount > 0 && !_basketOpen)
+{
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large"
+               Class="sticky-basket-bar py-3 px-6 d-flex justify-space-between"
+               OnClick="@(() => _basketOpen = true)">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.ShoppingBasket" />
+            <span>View Basket (@Cart.TotalItemCount @(Cart.TotalItemCount == 1 ? "item" : "items"))</span>
+        </MudStack>
+        <span class="font-weight-bold">@Settings.Store.CurrencySymbol@Cart.Totals.Total.ToString("0.00")</span>
+    </MudButton>
+}
+
+<!-- Slide-out Basket & Checkout Drawer -->
+<MudDrawer @bind-Open="_basketOpen" Anchor="Anchor.End" Width="420px" Elevation="6" Variant="DrawerVariant.Temporary">
+    <MudDrawerHeader>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Style="width:100%;">
+            <MudText Typo="Typo.h6" Class="font-weight-bold">Your Basket</MudText>
+            <MudIconButton Icon="@Icons.Material.Filled.Close" OnClick="@(() => _basketOpen = false)" />
+        </MudStack>
+    </MudDrawerHeader>
+
+    <div class="pa-4" style="overflow-y:auto; height: calc(100vh - 64px); display:flex; flex-direction:column;">
+        @if (Cart.Items.Count == 0)
+        {
+            <MudText Typo="Typo.body1" Color="Color.Secondary" Class="my-8 text-center">
+                Your basket is empty. Add items from the menu to get started.
+            </MudText>
+        }
+        else
+        {
+            <MudStack Spacing="2" Style="flex:1;">
+                @if (Cart.FulfillmentType == FulfillmentType.Delivery && Settings.Store.FreeDeliveryOver > 0)
+                {
+                    var remainingForFree = Math.Max(0m, Settings.Store.FreeDeliveryOver - Cart.Totals.Subtotal);
+                    var pct = (double)Math.Min(100m, Cart.Totals.Subtotal / Settings.Store.FreeDeliveryOver * 100m);
+                    <MudPaper Outlined="true" Class="pa-2">
+                        <MudText Typo="Typo.caption" Color="@(remainingForFree == 0m ? Color.Success : Color.Info)" Class="font-weight-bold">
+                            @(remainingForFree == 0m
+                                ? "You unlocked FREE delivery!"
+                                : $"Add {Settings.Store.CurrencySymbol}{remainingForFree:0.00} more for FREE delivery!")
+                        </MudText>
+                        <MudProgressLinear Color="@(remainingForFree == 0m ? Color.Success : Color.Info)" Value="@pct" Rounded="true" Size="Size.Small" Class="mt-1" />
+                    </MudPaper>
+                }
+
+                @foreach (var line in Cart.Items)
+                {
+                    <MudPaper Outlined="true" Class="pa-3">
+                        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Start">
+                            <div>
+                                <MudText Typo="Typo.subtitle1" Class="font-weight-bold">@line.Name</MudText>
+                                @if (!string.IsNullOrWhiteSpace(line.ModifierSummary))
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">@line.ModifierSummary</MudText>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(line.Notes))
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Info">Note: @line.Notes</MudText>
+                                }
+                            </div>
+                            <MudText Typo="Typo.subtitle1" Class="font-weight-bold">
+                                @Settings.Store.CurrencySymbol@line.LineTotal.ToString("0.00")
+                            </MudText>
+                        </MudStack>
+                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mt-2">
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Remove"
+                                           OnClick="@(() => Cart.UpdateQuantityAsync(line.Id, -1))" />
+                            <MudText Typo="Typo.body2">@line.Quantity</MudText>
+                            <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Add"
+                                           OnClick="@(() => Cart.UpdateQuantityAsync(line.Id, 1))" />
+                            <MudSpacer />
+                            <MudIconButton Size="Size.Small" Color="Color.Error" Icon="@Icons.Material.Filled.DeleteOutline"
+                                           OnClick="@(() => Cart.RemoveItemAsync(line.Id))" />
+                        </MudStack>
+                    </MudPaper>
+                }
+
+                <MudDivider Class="my-2" />
+
+                <!-- Customer Details -->
+                <MudTextField @bind-Value="_customerName" Label="Your Name" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" />
+                <MudTextField @bind-Value="_customerPhone" Label="Mobile Phone" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" />
+                @if (Cart.FulfillmentType == FulfillmentType.Delivery)
+                {
+                    <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
+                        <MudTextField @bind-Value="_postcodeInput" Label="Delivery Postcode" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                   Disabled="_checkingPostcode" OnClick="CheckPostcodeAsync">
+                            Find Street
+                        </MudButton>
+                    </MudStack>
+                    @if (_streetSuggestions.Count > 0)
+                    {
+                        <MudSelect T="string" Label="Select Street" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                   Value="_selectedStreet" ValueChanged="OnStreetSelected">
+                            @foreach (var street in _streetSuggestions)
+                            {
+                                <MudSelectItem Value="@street">@street</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                    <MudTextField @bind-Value="_houseNumber" Label="House / Flat No." Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Placeholder="e.g. 14 or Flat 2B" />
+                    <MudTextField @bind-Value="_deliveryAddress" Label="Street & Area" Variant="Variant.Outlined" Margin="Margin.Dense" Required="true" />
+                }
+                <MudTextField @bind-Value="_orderNotes" Label="Delivery / Cooking Notes" Variant="Variant.Outlined" Margin="Margin.Dense" />
+
+                <!-- Promo Code Input -->
+                <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
+                    <MudTextField @bind-Value="_promoInput" Label="Promo Code (try WELCOME10)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    <MudButton Variant="Variant.Outlined" Color="Color.Success" Size="Size.Small" OnClick="ApplyPromoCodeAsync">Apply</MudButton>
+                </MudStack>
+                @if (!string.IsNullOrWhiteSpace(Cart.AppliedPromoCode))
+                {
+                    <MudChip T="string" Color="Color.Success" Size="Size.Small" OnClose="@(() => Cart.ClearPromo())">
+                        Promo: @Cart.AppliedPromoCode (-@Settings.Store.CurrencySymbol@Cart.Totals.DiscountAmount.ToString("0.00"))
+                    </MudChip>
+                }
+
+                <!-- Stripe Elements Mount Container -->
+                @if (_stripeMounted)
+                {
+                    <MudPaper Outlined="true" Class="pa-3">
+                        <div id="stripe-payment-element"></div>
+                    </MudPaper>
+                }
+            </MudStack>
+
+            <!-- Totals & Checkout Button -->
+            <MudPaper Outlined="true" Class="pa-3 mt-4">
+                <MudStack Spacing="1">
+                    <MudStack Row="true" Justify="Justify.SpaceBetween">
+                        <MudText Typo="Typo.body2">Subtotal</MudText>
+                        <MudText Typo="Typo.body2">@Settings.Store.CurrencySymbol@Cart.Totals.Subtotal.ToString("0.00")</MudText>
+                    </MudStack>
+                    @if (Cart.FulfillmentType == FulfillmentType.Delivery)
+                    {
+                        <MudStack Row="true" Justify="Justify.SpaceBetween">
+                            <MudText Typo="Typo.body2" Color="Color.Info">
+                                Delivery Fee@(Cart.Totals.DeliveryFee == 0m && Settings.Store.FreeDeliveryOver > 0m ? " (Free!)" : "")
+                            </MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Info">
+                                @Settings.Store.CurrencySymbol@Cart.Totals.DeliveryFee.ToString("0.00")
+                            </MudText>
+                        </MudStack>
+                    }
+                    @if (Cart.Totals.DiscountAmount > 0)
+                    {
+                        <MudStack Row="true" Justify="Justify.SpaceBetween">
+                            <MudText Typo="Typo.body2" Color="Color.Success">Discount (@Cart.AppliedPromoCode)</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Success">-@Settings.Store.CurrencySymbol@Cart.Totals.DiscountAmount.ToString("0.00")</MudText>
+                        </MudStack>
+                    }
+                    <MudStack Row="true" Justify="Justify.SpaceBetween">
+                        <MudText Typo="Typo.h6" Class="font-weight-bold">Total</MudText>
+                        <MudText Typo="Typo.h6" Color="Color.Primary" Class="font-weight-bold">
+                            @Settings.Store.CurrencySymbol@Cart.Totals.Total.ToString("0.00")
+                        </MudText>
+                    </MudStack>
+                    @if (Settings.Store.LoyaltyEnabled)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Success">
+                            You will earn +@((int)Math.Floor(Cart.Totals.Total) * Math.Max(1, Settings.Store.LoyaltyPointsPerPound)) Loyalty Points!
+                        </MudText>
+                    }
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        Includes @Settings.Store.CurrencySymbol@Cart.Totals.VatIncluded.ToString("0.00") VAT (@((int)(Settings.Store.VatRate * 100))%)
+                    </MudText>
+                </MudStack>
+
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Size="Size.Large" Class="mt-3"
+                           Disabled="@(_submittingOrder || !OpeningHoursEvaluator.Evaluate(Settings.Store).CanAcceptOnlineOrders)"
+                           OnClick="CheckoutAsync">
+                    @(!OpeningHoursEvaluator.Evaluate(Settings.Store).CanAcceptOnlineOrders ? "Online Ordering Paused / Closed" : (_submittingOrder ? "Processing..." : (_stripeMounted ? "Confirm Stripe Payment" : "Pay & Place Order")))
+                </MudButton>
+            </MudPaper>
+        }
+    </div>
+</MudDrawer>
+
+@code {
+    [Parameter] public string? RestaurantSlug { get; set; }
+    [SupplyParameterFromQuery(Name = "table")] public string? TableNumber { get; set; }
+
+    private List<Category> _categories = new();
+    private List<MenuItem> _items = new();
+    private List<RestaurantReview> _reviews = new();
+    private string _reviewName = string.Empty;
+    private string _reviewComment = string.Empty;
+    private int _reviewRating = 5;
+    private int _activeCategoryIndex;
+    private bool _loading = true;
+    private bool _basketOpen;
+    private bool _checkingPostcode;
+    private bool _submittingOrder;
+    private bool _stripeMounted;
+    private Guid _pendingStripeOrderId;
+
+    private string _postcodeInput = string.Empty;
+    private string _customerName = string.Empty;
+    private string _customerPhone = string.Empty;
+    private string _houseNumber = string.Empty;
+    private string _selectedStreet = string.Empty;
+    private List<string> _streetSuggestions = new();
+    private string _deliveryAddress = string.Empty;
+    private string _orderNotes = string.Empty;
+    private string _promoInput = string.Empty;
+    private string _menuSearch = string.Empty;
+
+    private IEnumerable<MenuItem> VisibleItems
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_menuSearch))
+            {
+                var q = _menuSearch.Trim();
+                return _items.Where(i =>
+                    i.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    (i.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
+            }
+            return _categories.Count == 0
+                ? Enumerable.Empty<MenuItem>()
+                : _items.Where(i => i.CategoryId == _categories[_activeCategoryIndex].Id);
+        }
+    }
+
+    private static string GetCategoryIcon(string name) => name.ToLowerInvariant() switch
+    {
+        var n when n.Contains("pizza") => Icons.Material.Filled.LocalPizza,
+        var n when n.Contains("burger") => Icons.Material.Filled.LunchDining,
+        var n when n.Contains("kebab") => Icons.Material.Filled.KebabDining,
+        var n when n.Contains("garlic") => Icons.Material.Filled.BakeryDining,
+        var n when n.Contains("side") => Icons.Material.Filled.Fastfood,
+        var n when n.Contains("deal") => Icons.Material.Filled.LocalOffer,
+        var n when n.Contains("drink") => Icons.Material.Filled.LocalBar,
+        _ => Icons.Material.Filled.RestaurantMenu
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(RestaurantSlug))
+        {
+            await Supabase.SetActiveRestaurantBySlugAsync(RestaurantSlug);
+        }
+        if (Supabase.ActiveRestaurant is not null)
+        {
+            _reviews = await Supabase.GetReviewsAsync(Supabase.ActiveRestaurant.Id);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Settings.Features.EnableOnlineStorefront)
+        {
+            Nav.NavigateTo(Settings.DefaultLandingRoute, replace: true);
+            return;
+        }
+        Cart.OnChanged += HandleCartChanged;
+        await Supabase.GetStoreSettingsAsync();
+        await Cart.EnsureLoadedAsync();
+        var (cats, items) = await Supabase.GetMenuCatalogueAsync();
+        _categories = cats;
+        _items = items;
+        if (Supabase.ActiveRestaurant is not null)
+        {
+            _reviews = await Supabase.GetReviewsAsync(Supabase.ActiveRestaurant.Id);
+        }
+        _loading = false;
+    }
+
+    private async Task SubmitReviewAsync()
+    {
+        if (Supabase.ActiveRestaurant is null || string.IsNullOrWhiteSpace(_reviewName))
+        {
+            Snackbar.Add("Please enter your name to post a review.", Severity.Warning);
+            return;
+        }
+        await Supabase.AddReviewAsync(new RestaurantReview
+        {
+            RestaurantId = Supabase.ActiveRestaurant.Id,
+            CustomerName = _reviewName.Trim(),
+            Rating = _reviewRating,
+            Comment = _reviewComment.Trim()
+        });
+        _reviews = await Supabase.GetReviewsAsync(Supabase.ActiveRestaurant.Id);
+        _reviewName = string.Empty;
+        _reviewComment = string.Empty;
+        _reviewRating = 5;
+        Snackbar.Add("Thank you for your review!", Severity.Success);
+    }
+
+    private void HandleCartChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnCategoryChanged(int index) => _activeCategoryIndex = index;
+
+    private void OnPostcodeChanged(string value)
+    {
+        _postcodeInput = value;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            Cart.SetDeliveryQuote(null);
+            _streetSuggestions.Clear();
+        }
+    }
+
+    private async Task CheckPostcodeAsync()
+    {
+        _checkingPostcode = true;
+        var quoteTask = Postcodes.GetDeliveryQuoteAsync(_postcodeInput);
+        var lookupTask = Postcodes.LookupStreetsByPostcodeAsync(_postcodeInput);
+        await Task.WhenAll(quoteTask, lookupTask);
+
+        Cart.SetDeliveryQuote(quoteTask.Result);
+
+        var lookup = lookupTask.Result;
+        _streetSuggestions = lookup.Streets;
+        if (lookup.Found && lookup.Streets.Count > 0)
+        {
+            _postcodeInput = lookup.NormalizedPostcode;
+            _selectedStreet = lookup.Streets[0];
+            _deliveryAddress = lookup.Streets[0];
+            Snackbar.Add($"Found street: {lookup.Streets[0]}", Severity.Success);
+        }
+        _checkingPostcode = false;
+    }
+
+    private void OnStreetSelected(string street)
+    {
+        _selectedStreet = street;
+        _deliveryAddress = street;
+    }
+
+    private string BuildFullDeliveryAddress() =>
+        string.IsNullOrWhiteSpace(_houseNumber)
+            ? _deliveryAddress.Trim()
+            : $"{_houseNumber.Trim()} {_deliveryAddress.Trim()}";
+
+    private async Task ApplyPromoCodeAsync()
+    {
+        var promo = await Supabase.FindPromoCodeAsync(_promoInput);
+        var eval = PromoCodeEvaluator.Evaluate(promo, Cart.Totals.Subtotal);
+        if (!eval.IsValid)
+        {
+            Snackbar.Add(eval.Message, Severity.Warning);
+            return;
+        }
+        Cart.ApplyPromo(promo!.Code, eval.FixedDiscount, eval.PercentageDiscount);
+        Snackbar.Add(eval.Message, Severity.Success);
+    }
+
+    private async Task SelectMenuItemAsync(MenuItem item)
+    {
+        if (item.ModifierGroups.Count == 0)
+        {
+            await Cart.AddItemAsync(item, new List<SelectedModifier>());
+            Snackbar.Add($"Added {item.Name} to basket.", Severity.Success);
+            return;
+        }
+
+        var parameters = new DialogParameters<ModifierSelectorDialog> { { x => x.Item, item } };
+        var dialog = await DialogService.ShowAsync<ModifierSelectorDialog>(item.Name, parameters, new DialogOptions
+        {
+            MaxWidth = MaxWidth.Small,
+            FullWidth = true
+        });
+        var result = await dialog.Result;
+        if (result is not null && !result.Canceled && result.Data is ModifierSelectorDialog.ModifierSelectionResult selection)
+        {
+            await Cart.AddItemAsync(item, selection.SelectedModifiers, selection.Quantity, selection.Notes);
+            Snackbar.Add($"Added {selection.Quantity}x {item.Name} to basket.", Severity.Success);
+        }
+    }
+
+    private async Task CheckoutAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_customerName) || string.IsNullOrWhiteSpace(_customerPhone))
+        {
+            Snackbar.Add("Please enter your name and mobile phone.", Severity.Warning);
+            return;
+        }
+
+        if (Cart.FulfillmentType == FulfillmentType.Delivery)
+        {
+            if (Cart.DeliveryQuote is null || !Cart.DeliveryQuote.Deliverable)
+            {
+                Snackbar.Add("Please check a valid UK delivery postcode first.", Severity.Warning);
+                return;
+            }
+            if (Cart.Totals.Subtotal < Cart.DeliveryQuote.MinimumOrderAmount)
+            {
+                Snackbar.Add($"Minimum delivery order is {Settings.Store.CurrencySymbol}{Cart.DeliveryQuote.MinimumOrderAmount:0.00}.", Severity.Warning);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_deliveryAddress))
+            {
+                Snackbar.Add("Please enter your delivery address.", Severity.Warning);
+                return;
+            }
+        }
+
+        _submittingOrder = true;
+        try
+        {
+            // If Stripe Elements is already mounted, confirm the payment now
+            if (_stripeMounted)
+            {
+                var returnUrl = $"{Nav.BaseUri.TrimEnd('/')}/order/track/{_pendingStripeOrderId}";
+                var confirm = await JS.InvokeAsync<StripeInteropResult>("iPosStripe.confirmPayment", returnUrl);
+                if (!confirm.Ok)
+                {
+                    Snackbar.Add(confirm.Error ?? "Stripe payment failed.", Severity.Error);
+                    return;
+                }
+
+                await Cart.ClearAsync();
+                _basketOpen = false;
+                Nav.NavigateTo($"order/track/{_pendingStripeOrderId}");
+                return;
+            }
+
+            // Live Stripe flow when publishable key & Supabase are configured
+            if (!Supabase.IsDemoMode && !string.IsNullOrWhiteSpace(Settings.Stripe.PublishableKey))
+            {
+                var req = new CreatePaymentIntentRequest
+                {
+                    RestaurantId = Supabase.ActiveRestaurant?.Id,
+                    StripeConnectedAccountId = Supabase.ActiveRestaurant?.StripeAccountId,
+                    PlatformFeePercent = Supabase.ActiveRestaurant?.PlatformFeePercent,
+                    FulfillmentType = Cart.FulfillmentType.ToDbValue(),
+                    CustomerName = _customerName,
+                    CustomerPhone = _customerPhone,
+                    DeliveryAddress = BuildFullDeliveryAddress(),
+                    DeliveryPostcode = Cart.DeliveryQuote?.NormalizedPostcode,
+                    PromoCode = Cart.AppliedPromoCode,
+                    Notes = _orderNotes,
+                    Items = Cart.Items.Select(i => new OrderItemInputDto
+                    {
+                        MenuItemId = i.MenuItemId,
+                        Quantity = i.Quantity,
+                        SelectedModifierOptionIds = i.SelectedModifiers.Select(m => m.OptionId).ToList(),
+                        Notes = i.Notes
+                    }).ToList()
+                };
+
+                var intent = await Postcodes.CreatePaymentIntentAsync(req);
+                if (intent is not null && !intent.IsDemo && !string.IsNullOrWhiteSpace(intent.ClientSecret))
+                {
+                    _pendingStripeOrderId = intent.OrderId;
+                    _stripeMounted = true;
+                    StateHasChanged();
+                    await Task.Delay(50);
+                    var mount = await JS.InvokeAsync<StripeInteropResult>(
+                        "iPosStripe.mountPaymentElement",
+                        Settings.Stripe.PublishableKey,
+                        intent.ClientSecret,
+                        "stripe-payment-element");
+
+                    if (mount.Ok)
+                    {
+                        Snackbar.Add("Enter your card or Apple/Google Pay details below.", Severity.Info);
+                        return;
+                    }
+                }
+            }
+
+            // Demo Mode instant paid checkout -> sends directly to KDS & Order Tracker
+            var totals = Cart.Totals;
+            var newOrder = new Order
+            {
+                Source = OrderSource.WebStorefront,
+                FulfillmentType = Cart.FulfillmentType,
+                Status = OrderStatus.Pending,
+                PaymentMethod = PaymentMethod.StripeOnline,
+                PaymentStatus = PaymentStatus.Paid,
+                CustomerName = _customerName,
+                CustomerPhone = _customerPhone,
+                TableNumber = string.IsNullOrWhiteSpace(TableNumber) ? null : TableNumber.Trim(),
+                DeliveryAddress = Cart.FulfillmentType == FulfillmentType.Delivery ? BuildFullDeliveryAddress() : null,
+                DeliveryPostcode = Cart.FulfillmentType == FulfillmentType.Delivery ? Cart.DeliveryQuote?.NormalizedPostcode : null,
+                Subtotal = totals.Subtotal,
+                DeliveryFee = totals.DeliveryFee,
+                DiscountAmount = totals.DiscountAmount,
+                PromoCode = Cart.AppliedPromoCode,
+                Total = totals.Total,
+                Notes = _orderNotes,
+                Items = Cart.Items.Select(i => new OrderItem
+                {
+                    MenuItemId = i.MenuItemId,
+                    ItemNameSnapshot = i.Name,
+                    Quantity = i.Quantity,
+                    UnitPrice = i.UnitPrice,
+                    SelectedModifiers = i.SelectedModifiers.ToList(),
+                    AllergensSnapshot = i.Allergens.ToList(),
+                    IsZeroRatedVat = i.IsZeroRatedVat,
+                    LineTotal = i.LineTotal
+                }).ToList()
+            };
+
+            var saved = await Supabase.CreateOrderAsync(newOrder);
+            await Cart.ClearAsync();
+            _basketOpen = false;
+            Snackbar.Add($"Order #{saved.OrderNumber} placed!", Severity.Success);
+            Nav.NavigateTo($"order/track/{saved.Id}");
+        }
+        finally
+        {
+            _submittingOrder = false;
+        }
+    }
+
+    public void Dispose() => Cart.OnChanged -= HandleCartChanged;
+
+    private sealed class StripeInteropResult
+    {
+        public bool Ok { get; set; }
+        public string? Error { get; set; }
+        public string? Status { get; set; }
+    }
+}

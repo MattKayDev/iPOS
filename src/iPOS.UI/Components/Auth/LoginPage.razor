@@ -1,0 +1,147 @@
+@page "/login"
+@inject SupabaseAuthStateProvider AuthProvider
+@inject SupabaseService Supabase
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+
+<PageTitle>Sign In — iPOS v2</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="py-8">
+    <MudPaper Class="pa-6" Elevation="4">
+        <MudText Typo="Typo.h5" Class="mb-2 font-weight-bold">Account &amp; Staff Access</MudText>
+
+        @if (Supabase.IsDemoMode)
+        {
+            <MudAlert Severity="Severity.Info" Class="mb-4">
+                Running in <b>Demo Mode</b> (no Supabase URL/AnonKey configured). Switch roles below to test RBAC across <code>/order</code>, <code>/pos</code>, and <code>/kds</code>.
+            </MudAlert>
+
+            <MudText Typo="Typo.subtitle2" Class="mb-2">Quick Role Switcher</MudText>
+            <MudGrid Spacing="2" Class="mb-4">
+                <MudItem xs="6">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                               OnClick="@(() => SwitchDemoRole(UserRole.Admin))">Admin</MudButton>
+                </MudItem>
+                <MudItem xs="6">
+                    <MudButton Variant="Variant.Filled" Color="Color.Info" FullWidth="true"
+                               OnClick="@(() => SwitchDemoRole(UserRole.Cashier))">Cashier (POS)</MudButton>
+                </MudItem>
+                <MudItem xs="6">
+                    <MudButton Variant="Variant.Filled" Color="Color.Success" FullWidth="true"
+                               OnClick="@(() => SwitchDemoRole(UserRole.Kitchen))">Kitchen (KDS)</MudButton>
+                </MudItem>
+                <MudItem xs="6">
+                    <MudButton Variant="Variant.Outlined" Color="Color.Default" FullWidth="true"
+                               OnClick="@(() => SwitchDemoRole(UserRole.Customer))">Customer</MudButton>
+                </MudItem>
+                <MudItem xs="12">
+                    <MudButton Variant="Variant.Filled" Color="Color.Secondary" FullWidth="true"
+                               StartIcon="@Icons.Material.Filled.Hub"
+                               OnClick="@(() => SwitchDemoRole(UserRole.SuperAdmin))">
+                        Super Admin (Platform Marketplace Operator)
+                    </MudButton>
+                </MudItem>
+            </MudGrid>
+        }
+        else
+        {
+            <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pt-4">
+                <MudTabPanel Text="Sign In">
+                    <MudStack Spacing="3">
+                        <MudTextField @bind-Value="_email" Label="Email" Variant="Variant.Outlined" InputType="InputType.Email" />
+                        <MudTextField @bind-Value="_password" Label="Password" Variant="Variant.Outlined" InputType="InputType.Password" />
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SignInAsync">
+                            @(_busy ? "Signing in..." : "Sign In")
+                        </MudButton>
+                    </MudStack>
+                </MudTabPanel>
+                <MudTabPanel Text="Create Account">
+                    <MudStack Spacing="3">
+                        <MudTextField @bind-Value="_fullName" Label="Full Name" Variant="Variant.Outlined" />
+                        <MudTextField @bind-Value="_email" Label="Email" Variant="Variant.Outlined" InputType="InputType.Email" />
+                        <MudTextField @bind-Value="_password" Label="Password (min 6 chars)" Variant="Variant.Outlined" InputType="InputType.Password" />
+                        <MudButton Variant="Variant.Filled" Color="Color.Success" Disabled="_busy" OnClick="SignUpAsync">
+                            @(_busy ? "Creating account..." : "Create Account")
+                        </MudButton>
+                    </MudStack>
+                </MudTabPanel>
+            </MudTabs>
+        }
+
+        <MudDivider Class="my-4" />
+
+        <AuthorizeView>
+            <Authorized>
+                <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+                    <MudText Typo="Typo.body2">
+                        Signed in as <b>@context.User.Identity?.Name</b>
+                    </MudText>
+                    <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="SignOutAsync">Sign Out</MudButton>
+                </MudStack>
+            </Authorized>
+        </AuthorizeView>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private string _fullName = string.Empty;
+    private string _email = string.Empty;
+    private string _password = string.Empty;
+    private bool _busy;
+
+    private async Task SignInAsync()
+    {
+        _busy = true;
+        var (ok, err) = await AuthProvider.SignInAsync(_email, _password);
+        _busy = false;
+        if (ok)
+        {
+            Snackbar.Add("Signed in successfully!", Severity.Success);
+            Nav.NavigateTo("marketplace");
+        }
+        else
+        {
+            Snackbar.Add(err ?? "Sign in failed.", Severity.Error);
+        }
+    }
+
+    private async Task SignUpAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_email) || _password.Length < 6)
+        {
+            Snackbar.Add("Enter a valid email and a password of at least 6 characters.", Severity.Warning);
+            return;
+        }
+        _busy = true;
+        var (ok, err) = await AuthProvider.SignUpAsync(_email, _password, _fullName);
+        _busy = false;
+        if (ok)
+        {
+            Snackbar.Add("Account created! Check your email if confirmation is enabled, or sign in now.", Severity.Success);
+            Nav.NavigateTo("marketplace");
+        }
+        else
+        {
+            Snackbar.Add(err ?? "Sign up failed.", Severity.Error);
+        }
+    }
+
+    private async Task SwitchDemoRole(UserRole role)
+    {
+        await AuthProvider.SetDemoRoleAsync(role);
+        Snackbar.Add($"Switched to Demo {role} role.", Severity.Success);
+        Nav.NavigateTo(role switch
+        {
+            UserRole.SuperAdmin => "platform",
+            UserRole.Kitchen => "kds",
+            UserRole.Cashier or UserRole.Admin => "pos",
+            _ => "marketplace"
+        });
+    }
+
+    private async Task SignOutAsync()
+    {
+        await AuthProvider.SignOutAsync();
+        Snackbar.Add("Signed out.", Severity.Info);
+    }
+}

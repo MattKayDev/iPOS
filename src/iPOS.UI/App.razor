@@ -1,0 +1,36 @@
+@inject AppSettings Settings
+
+<CascadingAuthenticationState>
+    <Router AppAssembly="@typeof(App).Assembly">
+        <Found Context="routeData">
+            <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+                <NotAuthorized>
+                    <MudContainer MaxWidth="MaxWidth.Small" Class="mt-12">
+                        <MudPaper Class="pa-8 text-center" Elevation="3">
+                            <MudIcon Icon="@Icons.Material.Filled.Lock" Color="Color.Warning" Size="Size.Large" />
+                            <MudText Typo="Typo.h5" Class="mt-3">Staff Access Required</MudText>
+                            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2 mb-4">
+                                Sign in with a Cashier, Kitchen, or Admin account to access this terminal.
+                            </MudText>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="login">
+                                Go to Sign In
+                            </MudButton>
+                        </MudPaper>
+                    </MudContainer>
+                </NotAuthorized>
+            </AuthorizeRouteView>
+            <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+        </Found>
+        <NotFound>
+            <PageTitle>Not Found — iPOS v2</PageTitle>
+            <LayoutView Layout="@typeof(MainLayout)">
+                <MudContainer MaxWidth="MaxWidth.Small" Class="mt-12 text-center">
+                    <MudText Typo="Typo.h4">404 — Page Not Found</MudText>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@Settings.DefaultLandingRoute" Class="mt-4">
+                        Back to Home
+                    </MudButton>
+                </MudContainer>
+            </LayoutView>
+        </NotFound>
+    </Router>
+</CascadingAuthenticationState>
