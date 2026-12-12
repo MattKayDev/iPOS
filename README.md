@@ -1,11 +1,38 @@
-# iPOS v2 — Modern Takeaway POS, Storefront & Kitchen Display System
+# iPOS v2 — Modern Takeaway POS, Offline Android Kiosk, Storefront & Kitchen Display System
 
-A cloud-native modernization of the legacy VB.NET WinForms `MattKayDev/iPOS` desktop application into a unified **.NET 10 Blazor WebAssembly (PWA)** + **Node.js (Express + TypeScript)** + **Supabase** platform designed for **Hostinger Business Web Hosting**.
+A cloud-native **and offline-first** modernization of the legacy VB.NET WinForms `MattKayDev/iPOS` desktop application into a unified **.NET 10 Blazor WebAssembly (PWA)** + **.NET 10 MAUI Blazor Hybrid (Android Tablet Kiosk)** + **Node.js (Express + TypeScript)** + **Supabase** + **Universal ESC/POS Thermal Printing** platform.
+
+## Screenshots
+
+### In-Store POS Terminal (`/pos`) & Half-and-Half Pizza / UK 14-Allergens Builder
+| In-Store POS Till | Half-and-Half Pizza & UK 14-Allergens |
+| :---: | :---: |
+| ![In-Store POS Terminal](docs/screenshots/01-pos-terminal.png) | ![Half-and-Half Pizza & Allergen Warnings](docs/screenshots/02-half-and-half-allergens.png) |
+
+### Kitchen Display System (`/kds`) & Walk-Up Self-Order Kiosk (`/kiosk`)
+| Dark-Mode Kitchen Display (KDS) | 7-Inch Tablet Self-Order Kiosk & QR Table |
+| :---: | :---: |
+| ![Kitchen Display System](docs/screenshots/03-kds-board.png) | ![Walk-Up Self-Order Kiosk](docs/screenshots/04-self-order-kiosk.png) |
+
+### Direct Customer Storefront (`/order`) & Multi-Restaurant Marketplace (`/marketplace`)
+| Direct Takeaway Storefront | Local Multi-Restaurant Marketplace (UK FSA Ratings) |
+| :---: | :---: |
+| ![Customer Storefront](docs/screenshots/05-storefront.png) | ![Multi-Restaurant Marketplace](docs/screenshots/06-marketplace.png) |
+
+### Admin Thermal Printer Setup (`/admin`) & Order Lookup / Partial Refunds (`/orders`)
+| Touchscreen Thermal Printer Setup (58mm/80mm) | Order Lookup & Item-Level Partial Refunds |
+| :---: | :---: |
+| ![Admin Printers & Hardware](docs/screenshots/07-admin-printers.png) | ![Order Lookup & Partial Refunds](docs/screenshots/08-order-lookup-refunds.png) |
+
+---
 
 ## Unified Experiences
-- **`/order` — Customer Storefront (PWA):** Mobile-first menu with category tabs, allergen badges, dynamic modifier selection (`min_selections` / `max_selections`), UK postcode delivery radius & tiered fee quotes (`postcodes.io`), Stripe Elements (Apple Pay / Google Pay / Card), and live order tracking at `/order/track/{orderId}`.
-- **`/pos` — In-Store POS Terminal:** Split-screen touch-optimized till for walk-in and phone orders, customer phone lookup, touch numeric keypad, and UK cash change calculator.
-- **`/kds` — Kitchen Display System:** Full-screen dark-mode ticket board with Supabase Realtime updates, Web Audio API chime alerts, wait-time urgency color coding, and one-tap status progression (`Pending` -> `Preparing` -> `Ready` -> `Out for Delivery` -> `Completed`).
+- **`/pos` — In-Store POS Terminal:** Split-screen touch-optimized till for walk-in and phone orders, Caller ID customer lookup, UK postcode street lookup, Half-and-Half Pizza Builder, UK 14-Allergen badges, numeric keypad, and cash change calculator.
+- **`/kds` — Kitchen Display System:** Full-screen dark-mode ticket board with All-Day Prep Summary Bar, Driver Dispatch assignment, Allergen warnings, Busy/Pause throttling, Web Audio chime alerts, and one-tap Undo.
+- **`/orders` — Order Lookup & Partial Refunds:** Search past orders by Order `#`, phone, or name; issue item-level partial refunds, delivery-fee refunds, or full refunds with UK Hot (20%) vs. Cold Takeaway (0%) VAT Z-Report reconciliation.
+- **`/kiosk` — Walk-Up Self-Order Kiosk & QR Table Ordering:** Full-screen attract screen, Eat-In/Takeaway selection, 60-second inactivity auto-reset, and `?table=N` QR ordering support.
+- **`/order` & `/marketplace` — Direct Storefront & Multi-Restaurant Directory:** Mobile-first PWA with UK postcode delivery quotes (`postcodes.io`), UK FSA Food Hygiene Rating API badges, promo codes, loyalty points, Stripe Elements / Connect Express, and live order tracking.
+- **`iPOS.Mobile` — Offline-First Android Tablet App (`.NET 10 MAUI Blazor Hybrid`):** Runs 100% offline on budget Android 7.0+ tablets with crash-safe **SQLite WAL**, direct **LAN TCP/9100 & Bluetooth SPP** ESC/POS printing, 24-hour store-and-forward sync, and Android Enterprise **LockTask** kiosk mode.
 - **`iPOS.PrintAgent` — Local Hardware Bridge:** .NET 10 Worker Service that subscribes to Supabase Realtime `orders` and sends raw **ESC/POS** kitchen dockets and customer receipts to LAN/USB thermal printers.
 
 ---
